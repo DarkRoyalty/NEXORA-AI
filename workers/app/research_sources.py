@@ -23,7 +23,8 @@ def _year(item: dict[str, Any]) -> str:
 
 def _authors(item: dict[str, Any]) -> list[str]:
     result = []
-    raw_authors = item.get("author", [])\n    for author in (raw_authors[:8] if isinstance(raw_authors, list) else []):
+    raw_authors = item.get("author", [])
+    for author in (raw_authors[:8] if isinstance(raw_authors, list) else []):
         if not isinstance(author, dict):
             continue
         name = " ".join(
