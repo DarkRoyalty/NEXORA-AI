@@ -38,8 +38,8 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
         "title": "Revised project title",
         "summary": "Updated by the user in the NEXORA editor.",
         "sections": [{"heading": "Content", "body": ["First edited paragraph.", "Second edited paragraph."], "bodyStyles": [{"bold": False, "italic": True, "fontSize": 14}, {"bold": True, "italic": False, "fontSize": 18}]}],
-        "slides": [{"title": "Preserved slide", "bullets": ["Existing bullet"]}],
-        "sheets": [{"name": "Preserved", "rows": [["Field", "Value"], ["Status", "Kept"], ["Total", "=SUM(B2:B2)"]]}],
+        "slides": [{"title": "Preserved slide", "bullets": ["Existing bullet"], "design": {"background": "112233", "titleColor": "FF0000", "textColor": "00AA44", "titleSize": 36, "bodySize": 22}}],
+        "sheets": [{"name": "Preserved", "rows": [["Field", "Value"], ["Status", "Kept"], ["Total", "=SUM(B2:B2)"]], "cellStyles": [{"cell": "B2", "bold": True, "italic": True, "fontSize": 16, "numberFormat": "0.00", "fillColor": "FFEEDD", "fontColor": "123456"}]}],
         "tables": [{"name": "Summary table", "headers": ["Metric", "Value"], "rows": [["Completion", "100%"]]}],
         "style": {"bold": True, "italic": True, "fontSize": 12},
     }
@@ -66,11 +66,25 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
     assert second_run.bold is True and second_run.italic is False
     assert second_run.font.size.pt == 18
     deck = Presentation(tmp_path / "Edited-project.pptx")
-    assert deck.slides[1].shapes.title.text == "Preserved slide"
+    edited_slide = deck.slides[1]
+    assert edited_slide.shapes.title.text == "Preserved slide"
+    assert str(edited_slide.background.fill.fore_color.rgb) == "112233"
+    title_run = edited_slide.shapes.title.text_frame.paragraphs[0].runs[0]
+    assert title_run.font.size.pt == 36
+    assert str(title_run.font.color.rgb) == "FF0000"
+    body_run = edited_slide.placeholders[1].text_frame.paragraphs[0].runs[0]
+    assert body_run.font.size.pt == 22
+    assert str(body_run.font.color.rgb) == "00AA44"
     workbook = load_workbook(tmp_path / "Edited-project.xlsx")
     assert workbook["Preserved"]["B2"].value == "Kept"
     assert workbook["Preserved"]["B3"].value == "=SUM(B2:B2)"
     assert workbook["Preserved"].freeze_panes == "A2"
     assert workbook["Preserved"].auto_filter.ref == "A1:B3"
     assert workbook["Preserved"]["A1"].font.bold is True
+    styled_cell = workbook["Preserved"]["B2"]
+    assert styled_cell.font.bold is True and styled_cell.font.italic is True
+    assert styled_cell.font.sz == 16
+    assert styled_cell.font.color.rgb == "00123456"
+    assert styled_cell.fill.fgColor.rgb == "00FFEEDD"
+    assert styled_cell.number_format == "0.00"
     assert (tmp_path / "Edited-project.pdf").stat().st_size > 500
