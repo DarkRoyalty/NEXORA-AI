@@ -3,6 +3,8 @@ package ai.nexora.app
 import android.content.Context
 import android.net.Uri
 import android.graphics.Bitmap
+import android.graphics.Paint as NativePaint
+import android.graphics.Typeface
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +14,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.geometry.Offset
@@ -59,6 +67,129 @@ private val EditorText = Color(0xFFF7F2FF)
 private val EditorMuted = Color(0xFFB4A9C1)
 private val EditorAccent = Color(0xFFD1B5FF)
 
+
+@Composable
+private fun SlideFreeformCanvas(
+    slideIndex: Int,
+    elements: JSONArray,
+    isRussian: Boolean,
+    onElementChange: (Int, JSONObject) -> Unit
+) {
+    var selectedIndex by remember(slideIndex) { mutableStateOf(-1) }
+    var resizing by remember(slideIndex) { mutableStateOf(false) }
+    val currentElements by rememberUpdatedState(elements)
+    val currentChange by rememberUpdatedState(onElementChange)
+    val background = Color(0xFFF4F0FF)
+    Text(
+        if (isRussian) "Холст слайда · перетаскивайте объекты пальцем" else "Slide canvas · drag objects with your finger",
+        color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold
+    )
+    Canvas(
+        Modifier.fillMaxWidth().height(196.dp)
+            .background(background, RoundedCornerShape(10.dp))
+            .pointerInput(slideIndex) {
+                var originX = 0f
+                var originY = 0f
+                var originWidth = 0f
+                var originHeight = 0f
+                var totalX = 0f
+                var totalY = 0f
+                var activeIndex = -1
+                detectDragGestures(
+                    onDragStart = { point ->
+                        val scaleX = size.width / 13.333f
+                        val scaleY = size.height / 7.5f
+                        activeIndex = -1
+                        resizing = false
+                        for (i in currentElements.length() - 1 downTo 0) {
+                            val item = currentElements.optJSONObject(i) ?: continue
+                            val x = item.optDouble("x", 1.0).toFloat() * scaleX
+                            val y = item.optDouble("y", 1.0).toFloat() * scaleY
+                            val w = item.optDouble("width", 4.0).toFloat() * scaleX
+                            val h = item.optDouble("height", 1.0).toFloat() * scaleY
+                            if (point.x in x..(x + w) && point.y in y..(y + h)) {
+                                activeIndex = i
+                                selectedIndex = i
+                                resizing = point.x >= x + w - 24f && point.y >= y + h - 24f
+                                originX = item.optDouble("x", 1.0).toFloat()
+                                originY = item.optDouble("y", 1.0).toFloat()
+                                originWidth = item.optDouble("width", 4.0).toFloat()
+                                originHeight = item.optDouble("height", 1.0).toFloat()
+                                totalX = 0f
+                                totalY = 0f
+                                break
+                            }
+                        }
+                        if (activeIndex == -1) selectedIndex = -1
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        if (activeIndex >= 0) {
+                            totalX += amount.x
+                            totalY += amount.y
+                            val scaleX = size.width / 13.333f
+                            val scaleY = size.height / 7.5f
+                            val item = JSONObject((currentElements.optJSONObject(activeIndex) ?: JSONObject()).toString())
+                            if (resizing) {
+                                val width = (originWidth + totalX / scaleX).coerceIn(0.3f, 13.333f - originX)
+                                val height = (originHeight + totalY / scaleY).coerceIn(0.3f, 7.5f - originY)
+                                item.put("width", width.toDouble())
+                                item.put("height", height.toDouble())
+                            } else {
+                                val x = (originX + totalX / scaleX).coerceIn(0f, 12.8f)
+                                val y = (originY + totalY / scaleY).coerceIn(0f, 7.0f)
+                                item.put("x", x.toDouble())
+                                item.put("y", y.toDouble())
+                            }
+                            currentChange(activeIndex, item)
+                        }
+                    }
+                )
+            }
+    ) {
+        val scaleX = size.width / 13.333f
+        val scaleY = size.height / 7.5f
+        drawRect(background)
+        for (i in 0 until elements.length()) {
+            val item = elements.optJSONObject(i) ?: continue
+            val left = item.optDouble("x", 1.0).toFloat() * scaleX
+            val top = item.optDouble("y", 1.0).toFloat() * scaleY
+            val width = item.optDouble("width", 4.0).toFloat() * scaleX
+            val height = item.optDouble("height", 1.0).toFloat() * scaleY
+            val fill = runCatching { Color(android.graphics.Color.parseColor("#" + item.optString("fill", "B88CFF"))) }.getOrElse { Color(0xFFB88CFF) }
+            val textColor = runCatching { Color(android.graphics.Color.parseColor("#" + item.optString("textColor", "24202A"))) }.getOrElse { Color(0xFF24202A) }
+            when (item.optString("type", "text")) {
+                "ellipse" -> drawOval(fill, Offset(left, top), Size(width, height))
+                "line" -> drawLine(fill, Offset(left, top), Offset(left + width, top + height), strokeWidth = 3f)
+                "rectangle" -> drawRoundRect(fill, Offset(left, top), Size(width, height), androidx.compose.ui.geometry.CornerRadius(5f))
+            }
+            if (item.optString("type", "text") == "text" || item.optString("text").isNotBlank()) {
+                drawIntoCanvas { canvas ->
+                    val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+                        color = textColor.toArgb()
+                        textSize = item.optInt("fontSize", 20).coerceIn(8, 72) * 0.62f * scaleX
+                        typeface = if (item.optBoolean("bold", false)) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
+                    }
+                    val label = item.optString("text")
+                    if (label.isNotBlank()) canvas.nativeCanvas.drawText(label.take(90), left + 7f, top + paint.textSize + 5f, paint)
+                }
+            }
+            if (i == selectedIndex) {
+                drawRect(Color(0xFF7A42D6), Offset(left, top), Size(width, height), style = Stroke(width = 2.5f))
+                drawCircle(Color(0xFF7A42D6), radius = 7f, center = Offset(left + width, top + height))
+            }
+        }
+        drawRect(Color(0xFFD8CBE8), Offset.Zero, size, style = Stroke(width = 1f))
+    }
+    Text(
+        if (selectedIndex >= 0) {
+            if (isRussian) "Выбран слой ${selectedIndex + 1}: тяните за центр для перемещения или за маркер в углу для изменения размера." else "Layer ${selectedIndex + 1} selected: drag its body to move or the corner handle to resize."
+        } else {
+            if (isRussian) "Нажмите на объект, затем перетащите его." else "Tap an object, then drag it."
+        },
+        color = EditorMuted, fontSize = 9.sp
+    )
+}
 
 private data class WorkbookPreviewSeries(val name: String, val values: List<Float>)
 
@@ -556,6 +687,14 @@ fun OfficeEditorDialog(
                                         onRemove = { updateObjectArray("slides", index) { it.put("image", JSONObject()) } }
                                     )
                                     val elements = slide.optJSONArray("elements") ?: JSONArray()
+                                    SlideFreeformCanvas(index, elements, isRussian) { elementIndex, updated ->
+                                        updateSlideElement(index, elementIndex) { target ->
+                                            target.put("x", updated.optDouble("x", 1.0))
+                                            target.put("y", updated.optDouble("y", 1.0))
+                                            target.put("width", updated.optDouble("width", 4.0))
+                                            target.put("height", updated.optDouble("height", 1.0))
+                                        }
+                                    }
                                     Text(if (isRussian) "Свободные элементы и слои" else "Freeform elements & layers", color = EditorAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     Text(if (isRussian) "Координаты и размеры задаются в дюймах. Верхний элемент списка находится выше в порядке слоёв." else "Position and size use inches. Items later in the list are rendered above earlier layers.", color = EditorMuted, fontSize = 9.sp)
                                     (0 until elements.length()).forEach { elementIndex ->
