@@ -90,6 +90,32 @@ jobs:
           library_json=$(curl -fsS -H "Authorization: Bearer $token" http://localhost:8080/v1/research/sources)
           echo "$library_json" | python -c "import json,sys; items=json.load(sys.stdin); item=next(x for x in items if x['doi']=='10.1234/ci-fixture'); assert item['collection']=='AI Education'"
 
+          bulk_code=$(curl -sS -o /tmp/bulk.json -w "%{http_code}" \\
+            -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
+            -d '{"dois":["10.1234/ci-fixture"],"collection":"AI Research"}' \\
+            http://localhost:8080/v1/research/sources/collections)
+          test "$bulk_code" = "200"
+          python -c "import json; d=json.load(open('/tmp/bulk.json')); assert d['updated']==1 and d['missing']==0"
+
+          merge_code=$(curl -sS -o /tmp/merge.json -w "%{http_code}" \\
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
+            -d '{"fromCollections":["AI Research"],"toCollection":"Research Archive"}' \\
+            http://localhost:8080/v1/research/collections/merge)
+          test "$merge_code" = "200"
+          python -c "import json; d=json.load(open('/tmp/merge.json')); assert d['moved']==1"
+
+          merged_library=$(curl -fsS -H "Authorization: Bearer $token" http://localhost:8080/v1/research/sources)
+          echo "$merged_library" | python -c "import json,sys; items=json.load(sys.stdin); item=next(x for x in items if x['doi']=='10.1234/ci-fixture'); assert item['collection']=='Research Archive'"
+
+          delete_code=$(curl -sS -o /tmp/delete.json -w "%{http_code}" \\
+            -X DELETE -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
+            -d '{"dois":["10.1234/ci-fixture"]}' \\
+            http://localhost:8080/v1/research/sources)
+          test "$delete_code" = "200"
+          python -c "import json; d=json.load(open('/tmp/delete.json')); assert d['deleted']==1"
+          remaining_library=$(curl -fsS -H "Authorization: Bearer $token" http://localhost:8080/v1/research/sources)
+          echo "$remaining_library" | python -c "import json,sys; items=json.load(sys.stdin); assert all(x['doi']!='10.1234/ci-fixture' for x in items)"
+
           research_unauthorized_code=$(curl -sS -o /dev/null -w "%{http_code}" http://localhost:8080/v1/research/sources)
           test "$research_unauthorized_code" = "401"
 
