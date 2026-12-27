@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -129,7 +130,7 @@ fun OfficePreviewDialog(
                         items(tables.size) { index ->
                             val table = tables[index]
                             val headers = table.optJSONArray("headers").asStrings()
-                            val rows = table.optJSONArray("rows").asObjects()
+                            val rows = table.optJSONArray("rows").asArrays()
                             OfficeCard {
                                 Text(table.optString("name").ifBlank { if (isRussian) "Таблица ${index + 1}" else "Table ${index + 1}" }, color = OfficeText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 if (headers.isNotEmpty()) OfficeGridRow(headers, header = true)
@@ -148,7 +149,7 @@ fun OfficePreviewDialog(
                                     }
                                 }
                             }
-                            val rows = sheets.getOrNull(selectedSheet)?.optJSONArray("rows").asObjects()
+                            val rows = sheets.getOrNull(selectedSheet)?.optJSONArray("rows").asArrays()
                             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 items(rows.size) { rowIndex ->
                                     val values = rows[rowIndex].asStrings()
@@ -194,7 +195,7 @@ fun OfficePreviewDialog(
 }
 
 @Composable
-private fun OfficeCard(content: @Composable Column.() -> Unit) {
+private fun OfficeCard(content: @Composable ColumnScope.() -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = OfficeCard), shape = RoundedCornerShape(13.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
@@ -218,3 +219,6 @@ private fun JSONArray?.asObjects(): List<JSONObject> =
 
 private fun JSONArray?.asStrings(): List<String> =
     this?.let { array -> (0 until array.length()).map { array.optString(it) } } ?: emptyList()
+
+private fun JSONArray?.asArrays(): List<JSONArray> =
+    this?.let { array -> (0 until array.length()).mapNotNull { array.optJSONArray(it) } } ?: emptyList()
