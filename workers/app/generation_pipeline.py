@@ -10,8 +10,10 @@ from typing import Any
 
 from docx import Document
 from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
 from pptx import Presentation
 from pptx.util import Inches, Pt
+from pptx.dml.color import RGBColor
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -23,6 +25,15 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 def _safe_name(value: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", value.strip()).strip("-")
     return (cleaned or "nexora-project")[:64]
+
+
+def _safe_hex(value: Any, fallback: str) -> str:
+    candidate = str(value or "").strip().lstrip("#").upper()
+    return candidate if re.fullmatch(r"[0-9A-F]{6}", candidate) else fallback
+
+
+def _rgb(value: str) -> RGBColor:
+    return RGBColor.from_string(value)
 
 
 def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
@@ -54,18 +65,41 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
     normal_slides = []
     for item in slides:
         if isinstance(item, dict):
+            raw_design = item.get("design") if isinstance(item.get("design"), dict) else {}
             normal_slides.append({
                 "title": str(item.get("title") or title)[:180],
                 "bullets": [str(x) for x in (item.get("bullets") or [])][:12],
                 "notes": str(item.get("notes") or ""),
+                "design": {
+                    "background": _safe_hex(raw_design.get("background"), "F4F0FF"),
+                    "titleColor": _safe_hex(raw_design.get("titleColor"), "4A2870"),
+                    "textColor": _safe_hex(raw_design.get("textColor"), "24202A"),
+                    "titleSize": max(18, min(48, int(raw_design.get("titleSize", 28) or 28))),
+                    "bodySize": max(12, min(32, int(raw_design.get("bodySize", 18) or 18))),
+                },
             })
     normal_sheets = []
     for item in sheets:
         if isinstance(item, dict):
             rows = item.get("rows") if isinstance(item.get("rows"), list) else []
+            raw_cell_styles = item.get("cellStyles") if isinstance(item.get("cellStyles"), list) else []
+            cell_styles = []
+            for raw_cell_style in raw_cell_styles:
+                if not isinstance(raw_cell_style, dict):
+                    continue
+                cell_styles.append({
+                    "cell": str(raw_cell_style.get("cell") or "").upper(),
+                    "bold": bool(raw_cell_style.get("bold", False)),
+                    "italic": bool(raw_cell_style.get("italic", False)),
+                    "fontSize": max(8, min(36, int(raw_cell_style.get("fontSize", 11) or 11))),
+                    "numberFormat": str(raw_cell_style.get("numberFormat") or "General")[:64],
+                    "fillColor": _safe_hex(raw_cell_style.get("fillColor"), "FFFFFF"),
+                    "fontColor": _safe_hex(raw_cell_style.get("fontColor"), "24202A"),
+                })
             normal_sheets.append({
                 "name": str(item.get("name") or "Data")[:31],
                 "rows": [[str(cell) if cell is not None else "" for cell in row] for row in rows if isinstance(row, list)],
+                "cellStyles": cell_styles,
             })
     normal_tables = []
     for item in tables:
@@ -124,13 +158,25 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
         title_slide.placeholders[1].text = data["summary"][:500]
         for item in data["slides"]:
             slide = deck.slides.add_slide(deck.slide_layouts[1])
-            slide.shapes.title.text = item["title"]
+            design = item["design"]
+            slide.background.fill.solid()
+            slide.background.fill.fore_color.rgb = _rgb(design["background"])
+            title_shape = slide.shapes.title
+            title_shape.text = item["title"]
+            for paragraph in title_shape.text_frame.paragraphs:
+                for run in paragraph.runs:
+                    run.font.size = Pt(design["titleSize"])
+                    run.font.bold = True
+                    run.font.color.rgb = _rgb(design["titleColor"])
             frame = slide.placeholders[1].text_frame
             frame.clear()
             for index, bullet in enumerate(item["bullets"]):
                 paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
                 paragraph.text = bullet
                 paragraph.level = 0
+                for run in paragraph.runs:
+                    run.font.size = Pt(design["bodySize"])
+                    run.font.color.rgb = _rgb(design["textColor"])
             if item["notes"]:
                 slide.notes_slide.notes_text_frame.text = item["notes"]
         deck.save(path)
@@ -154,6 +200,20 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     column_letter = column_cells[0].column_letter
                     max_length = max((len(str(cell.value or "")) for cell in column_cells), default=0)
                     sheet.column_dimensions[column_letter].width = min(max(max_length + 2, 10), 42)
+            for cell_style in item["cellStyles"]:
+                try:
+                    cell = sheet[cell_style["cell"]]
+                    cell.font = Font(
+                        name=cell.font.name,
+                        sz=cell_style["fontSize"],
+                        bold=cell_style["bold"],
+                        italic=cell_style["italic"],
+                        color=cell_style["fontColor"],
+                    )
+                    cell.fill = PatternFill(fill_type="solid", fgColor=cell_style["fillColor"])
+                    cell.number_format = cell_style["numberFormat"]
+                except (KeyError, ValueError, TypeError):
+                    continue
         book.save(path)
         created.append(path)
 
