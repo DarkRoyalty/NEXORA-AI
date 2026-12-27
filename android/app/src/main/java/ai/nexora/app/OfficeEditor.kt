@@ -158,6 +158,37 @@ fun OfficeEditorDialog(
             }
         }
     }
+    fun updateSheetChart(sheetIndex: Int, chartIndex: Int, block: (JSONObject) -> Unit) {
+        updateObjectArray("sheets", sheetIndex) { sheet ->
+            val charts = sheet.optJSONArray("charts") ?: JSONArray()
+            val chart = JSONObject((charts.optJSONObject(chartIndex) ?: JSONObject()).toString())
+            block(chart)
+            charts.put(chartIndex, chart)
+            sheet.put("charts", charts)
+        }
+    }
+    fun addSheetChart(sheetIndex: Int) {
+        updateObjectArray("sheets", sheetIndex) { sheet ->
+            val charts = sheet.optJSONArray("charts") ?: JSONArray()
+            charts.put(JSONObject()
+                .put("type", "bar")
+                .put("title", if (isRussian) "Новая диаграмма" else "New chart")
+                .put("categoryColumn", "A")
+                .put("valueColumns", JSONArray().put("B"))
+                .put("headerRow", 1)
+                .put("firstDataRow", 2)
+                .put("lastDataRow", 10))
+            sheet.put("charts", charts)
+        }
+    }
+    fun removeSheetChart(sheetIndex: Int, chartIndex: Int) {
+        updateObjectArray("sheets", sheetIndex) { sheet ->
+            val charts = sheet.optJSONArray("charts") ?: JSONArray()
+            val rebuilt = JSONArray()
+            for (i in 0 until charts.length()) if (i != chartIndex) rebuilt.put(charts.opt(i))
+            sheet.put("charts", rebuilt)
+        }
+    }
     fun updateCellStyle(sheetIndex: Int, cellRef: String, styleKey: String, value: Any) {
         updateObjectArray("sheets", sheetIndex) { sheet ->
             val styles = sheet.optJSONArray("cellStyles") ?: JSONArray()
@@ -511,6 +542,37 @@ fun OfficeEditorDialog(
                                     }
                                     EditorField(if (isRussian) "Цвет заливки HEX" else "Fill color HEX", activeCellStyle.optString("fillColor", "FFFFFF"), { updateCellStyle(index, selectedCell, "fillColor", it.trim().removePrefix("#").uppercase().take(6)) })
                                     EditorField(if (isRussian) "Цвет текста HEX" else "Font color HEX", activeCellStyle.optString("fontColor", "24202A"), { updateCellStyle(index, selectedCell, "fontColor", it.trim().removePrefix("#").uppercase().take(6)) })
+                                    val sheetCharts = sheet.optJSONArray("charts") ?: JSONArray()
+                                    Text(if (isRussian) "Диаграммы листа" else "Sheet charts", color = EditorAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    (0 until sheetCharts.length()).forEach { chartIndex ->
+                                        val chart = sheetCharts.optJSONObject(chartIndex) ?: JSONObject()
+                                        EditorCard {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(if (isRussian) "Диаграмма ${chartIndex + 1}" else "Chart ${chartIndex + 1}", color = EditorText, modifier = Modifier.weight(1f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                                EditorAction(if (isRussian) "Удалить" else "Remove") { removeSheetChart(index, chartIndex) }
+                                            }
+                                            val chartTypes = listOf("bar", "line", "pie")
+                                            val currentChartType = chart.optString("type", "bar")
+                                            val typeIndex = chartTypes.indexOf(currentChartType).coerceAtLeast(0)
+                                            EditorAction((if (isRussian) "Тип: " else "Type: ") + chartTypes[typeIndex]) {
+                                                updateSheetChart(index, chartIndex) { it.put("type", chartTypes[(typeIndex + 1) % chartTypes.size]) }
+                                            }
+                                            EditorField(if (isRussian) "Название диаграммы" else "Chart title", chart.optString("title", "Chart"), { value -> updateSheetChart(index, chartIndex) { it.put("title", value) } })
+                                            EditorField(if (isRussian) "Столбец категорий" else "Category column", chart.optString("categoryColumn", "A"), { value -> updateSheetChart(index, chartIndex) { it.put("categoryColumn", value.trim().uppercase().take(2)) } }, height = 52)
+                                            val valueColumns = chart.optJSONArray("valueColumns") ?: JSONArray().put("B")
+                                            EditorField(if (isRussian) "Столбцы значений через запятую" else "Value columns separated by commas", (0 until valueColumns.length()).joinToString(", ") { valueColumns.optString(it) }, { value ->
+                                                val columns = JSONArray()
+                                                value.split(",").map { it.trim().uppercase() }.filter { it.matches(Regex("[A-Z]{1,2}")) }.take(6).forEach { columns.put(it) }
+                                                updateSheetChart(index, chartIndex) { it.put("valueColumns", columns) }
+                                            }, height = 60)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                EditorField(if (isRussian) "Строка заголовков" else "Header row", chart.optInt("headerRow", 1).toString(), { value -> value.toIntOrNull()?.let { updateSheetChart(index, chartIndex) { chart -> chart.put("headerRow", it) } } }, height = 52)
+                                                EditorField(if (isRussian) "Первая строка данных" else "First data row", chart.optInt("firstDataRow", 2).toString(), { value -> value.toIntOrNull()?.let { updateSheetChart(index, chartIndex) { chart -> chart.put("firstDataRow", it) } } }, height = 52)
+                                                EditorField(if (isRussian) "Последняя строка" else "Last data row", chart.optInt("lastDataRow", maxOf(2, rows.length())).toString(), { value -> value.toIntOrNull()?.let { updateSheetChart(index, chartIndex) { chart -> chart.put("lastDataRow", it) } } }, height = 52)
+                                            }
+                                        }
+                                    }
+                                    EditorAction(if (isRussian) "+ Добавить диаграмму" else "+ Add chart") { addSheetChart(index) }
                                 }
                             }
                             EditorAction(if (isRussian) "+ Добавить лист" else "+ Add sheet") { addObject("sheets", JSONObject().put("name", "Sheet ${sheets.length() + 1}").put("rows", JSONArray())) }
