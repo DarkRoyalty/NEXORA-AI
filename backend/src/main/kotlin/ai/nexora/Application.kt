@@ -1,5 +1,7 @@
 package ai.nexora
 
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
@@ -20,6 +22,12 @@ import java.time.Instant
 import java.util.UUID
 
 @Serializable
+data class AuthRequest(val email: String, val password: String)
+
+@Serializable
+data class AuthResponse(val accessToken: String, val userId: String, val email: String, val expiresIn: Long = 2592000)
+
+@Serializable
 data class CreateProjectRequest(
     val name: String,
     val description: String,
@@ -36,6 +44,18 @@ data class ProjectJob(
     val message: String,
     val createdAt: String,
     val artifacts: JsonElement? = null
+)
+
+@Serializable
+private data class QueuedProject(
+    val id: String,
+    val ownerId: String,
+    val name: String,
+    val description: String,
+    val formats: List<String>,
+    val status: String,
+    val message: String,
+    val createdAt: String
 )
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -61,10 +81,32 @@ private fun consumeRateLimit(
 private fun rateLimitKey(scope: String, remoteHost: String): String =
     "nexora:rate:$scope:${RateLimitPolicy.clientFingerprint(remoteHost)}"
 
+private fun ApplicationCall.bearerToken(): String? {
+    val header = request.headers[HttpHeaders.Authorization] ?: return null
+    if (!header.startsWith("Bearer ", ignoreCase = true)) return null
+    return header.substringAfter(' ').trim().takeIf(AuthSecurityPolicy::validRawToken)
+}
+
+private fun createAuthDataSource(): HikariDataSource {
+    val config = HikariConfig().apply {
+        jdbcUrl = System.getenv("DATABASE_URL")
+            ?: "jdbc:postgresql://localhost:5432/nexora"
+        username = System.getenv("DB_USER") ?: "nexora"
+        password = System.getenv("DB_PASSWORD") ?: "change-me-local"
+        maximumPoolSize = 10
+        minimumIdle = 1
+        connectionTimeout = 10000
+        poolName = "nexora-auth-pool"
+    }
+    return HikariDataSource(config)
+}
+
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
     val redisUri = URI.create(System.getenv("REDIS_URL") ?: "redis://localhost:6379")
     val redisPool = JedisPool(redisUri)
+    val authDataSource = createAuthDataSource()
+    val authRepository = AuthRepository(authDataSource)
 
     embeddedServer(Netty, port = port) {
         install(ContentNegotiation) { json(json) }
@@ -76,7 +118,95 @@ fun main() {
                 )
             }
 
+            route("/v1/auth") {
+                post("/register") {
+                    val key = rateLimitKey("auth-register", call.request.local.remoteAddress)
+                    val allowed = runCatching { consumeRateLimit(redisPool, key, limit = 5) }.getOrElse {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                        return@post
+                    }
+                    if (!allowed) {
+                        call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                        call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                        return@post
+                    }
+                    val request = runCatching { call.receive<AuthRequest>() }.getOrNull()
+                    if (request == null || !AuthSecurityPolicy.validEmail(request.email.trim().lowercase()) ||
+                        !AuthSecurityPolicy.validPassword(request.password)) {
+                        call.respond(
+                            HttpStatusCode.BadRequest,
+                            mapOf("error" to "invalid_registration", "message" to "Provide a valid email and a password of 12-72 UTF-8 bytes.")
+                        )
+                        return@post
+                    }
+                    try {
+                        val session = authRepository.register(request.email, request.password)
+                        call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                        call.respond(
+                            HttpStatusCode.Created,
+                            AuthResponse(session.token, session.user.id, session.user.email)
+                        )
+                    } catch (_: EmailAlreadyRegistered) {
+                        call.respond(HttpStatusCode.Conflict, mapOf("error" to "email_already_registered"))
+                    } catch (_: Exception) {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "account_service_unavailable"))
+                    }
+                }
+
+                post("/login") {
+                    val key = rateLimitKey("auth-login", call.request.local.remoteAddress)
+                    val allowed = runCatching { consumeRateLimit(redisPool, key, limit = 10) }.getOrElse {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                        return@post
+                    }
+                    if (!allowed) {
+                        call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                        call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                        return@post
+                    }
+                    val request = runCatching { call.receive<AuthRequest>() }.getOrNull()
+                    if (request == null || request.email.length > 320 || request.password.toByteArray().size > 72) {
+                        call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_credentials"))
+                        return@post
+                    }
+                    try {
+                        val session = authRepository.login(request.email, request.password)
+                        if (session == null) {
+                            call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "invalid_credentials"))
+                        } else {
+                            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                            call.respond(
+                                AuthResponse(session.token, session.user.id, session.user.email)
+                            )
+                        }
+                    } catch (_: Exception) {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "account_service_unavailable"))
+                    }
+                }
+
+                post("/logout") {
+                    val token = call.bearerToken()
+                    if (token == null) {
+                        call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                        return@post
+                    }
+                    try {
+                        authRepository.logout(token)
+                        call.respond(HttpStatusCode.NoContent)
+                    } catch (_: Exception) {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "account_service_unavailable"))
+                    }
+                }
+            }
+
             post("/v1/projects") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { authRepository.authenticate(it) }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@post
+                }
+
                 val clientKey = rateLimitKey("create", call.request.local.remoteAddress)
                 val allowed = try {
                     consumeRateLimit(redisPool, clientKey, limit = 10)
@@ -119,13 +249,23 @@ fun main() {
                     message = "Project request accepted and queued.",
                     createdAt = Instant.now().toString()
                 )
-                val payload = json.encodeToString(job)
+                val queued = QueuedProject(
+                    id = job.id,
+                    ownerId = user.id,
+                    name = job.name,
+                    description = job.description,
+                    formats = job.formats,
+                    status = job.status,
+                    message = job.message,
+                    createdAt = job.createdAt
+                )
                 try {
                     redisPool.resource.use { redis ->
                         redis.hset(
                             "nexora:job:${job.id}",
                             mapOf(
                                 "id" to job.id,
+                                "ownerId" to user.id,
                                 "name" to job.name,
                                 "description" to job.description,
                                 "formats" to json.encodeToString(job.formats),
@@ -134,7 +274,7 @@ fun main() {
                                 "createdAt" to job.createdAt
                             )
                         )
-                        redis.lpush("nexora:jobs", payload)
+                        redis.lpush("nexora:jobs", json.encodeToString(queued))
                     }
                     call.respond(HttpStatusCode.Accepted, job)
                 } catch (_: Exception) {
@@ -143,6 +283,13 @@ fun main() {
             }
 
             get("/v1/projects/{id}") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { authRepository.authenticate(it) }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@get
+                }
+
                 val id = call.parameters["id"]
                 val parsedId = id?.let { runCatching { UUID.fromString(it) }.getOrNull() }
                 if (id.isNullOrBlank() || parsedId == null || parsedId.toString() != id.lowercase()) {
@@ -169,11 +316,13 @@ fun main() {
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "queue_unavailable"))
                     return@get
                 }
-                if (fields.isNullOrEmpty()) {
+                if (fields.isNullOrEmpty() || fields["ownerId"] != user.id) {
                     call.respond(HttpStatusCode.NotFound, mapOf("error" to "project_not_found"))
                     return@get
                 }
-                val formats = runCatching { json.decodeFromString<List<String>>(fields["formats"] ?: "[]") }.getOrDefault(emptyList())
+                val formats = runCatching {
+                    json.decodeFromString<List<String>>(fields["formats"] ?: "[]")
+                }.getOrDefault(emptyList())
                 call.respond(
                     ProjectJob(
                         id = fields["id"] ?: id,
@@ -183,7 +332,9 @@ fun main() {
                         status = fields["status"] ?: "unknown",
                         message = fields["message"] ?: "",
                         createdAt = fields["createdAt"] ?: "",
-                        artifacts = runCatching { json.parseToJsonElement(fields["artifacts"] ?: "[]") }.getOrNull()
+                        artifacts = runCatching {
+                            json.parseToJsonElement(fields["artifacts"] ?: "[]")
+                        }.getOrNull()
                     )
                 )
             }
