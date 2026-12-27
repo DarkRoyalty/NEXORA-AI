@@ -971,7 +971,9 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                                                     if (lines.isNotEmpty()) {
                                                         val bullets = JSONArray()
                                                         lines.drop(1).filter { it.startsWith("- ") || it.startsWith("• ") }.forEach { bullets.put(it.drop(2).trim()) }
-                                                        slides.put(JSONObject().put("title", lines[0].take(180)).put("bullets", bullets))
+                                                        val previousSlides = content.optJSONArray("slides")
+                                                        val previousNotes = previousSlides?.optJSONObject(slides.length())?.optString("notes").orEmpty()
+                                                        slides.put(JSONObject().put("title", lines[0].take(180)).put("bullets", bullets).put("notes", previousNotes))
                                                     }
                                                 }
                                                 val sheets = JSONArray()
