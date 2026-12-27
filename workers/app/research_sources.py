@@ -102,46 +102,15 @@ async def search_crossref(
     return results
 
 
-def attach_research_sources(content: dict[str, Any], sources: list[dict[str, Any]], formats: list[str]) -> dict[str, Any]:
-    """Append source records as editable references to requested Office formats."""
+def attach_research_sources(
+    content: dict[str, Any],
+    sources: list[dict[str, Any]],
+    formats: list[str],
+    citation_style: str = "apa",
+) -> dict[str, Any]:
+    """Attach verified metadata and citation style; renderers create format-specific references."""
     if not sources:
         return content
-    content["sources"] = sources
-    citations = []
-    for index, source in enumerate(sources, start=1):
-        authors = ", ".join(source.get("authors", [])) or "Author not listed"
-        year = source.get("year") or "n.d."
-        venue = source.get("containerTitle") or source.get("publisher") or "Publication metadata"
-        citations.append(
-            f"[{index}] {authors} ({year}). {source['title']}. {venue}. {source['url']}"
-        )
-    if "DOCX" in formats:
-        sections = content.setdefault("sections", [])
-        if isinstance(sections, list):
-            sections.append({"heading": "Verified references", "body": citations})
-    if "PPTX" in formats:
-        slides = content.setdefault("slides", [])
-        if isinstance(slides, list):
-            for start in range(0, len(citations), 5):
-                slides.append({
-                    "title": "References" if start == 0 else "References (continued)",
-                    "bullets": citations[start:start + 5],
-                    "notes": "Bibliographic metadata retrieved from Crossref. Metadata verification does not imply peer-review verification.",
-                })
-    if "XLSX" in formats:
-        sheets = content.setdefault("sheets", [])
-        if isinstance(sheets, list):
-            rows = [["Title", "Authors", "Year", "Journal / Publisher", "DOI", "Metadata source"]]
-            rows.extend([
-                [
-                    source["title"],
-                    ", ".join(source.get("authors", [])),
-                    source.get("year", ""),
-                    source.get("containerTitle") or source.get("publisher", ""),
-                    source["doi"],
-                    "Crossref",
-                ]
-                for source in sources
-            ])
-            sheets.append({"name": "Sources", "rows": rows})
+    content["sources"] = sources[:100]
+    content["citationStyle"] = citation_style if citation_style in {"apa", "mla", "chicago", "numeric"} else "apa"
     return content
