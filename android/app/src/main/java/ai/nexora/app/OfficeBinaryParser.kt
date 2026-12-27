@@ -90,6 +90,8 @@ object OfficeBinaryParser {
         var inRow = false
         var inCell = false
         var inRun = false
+        var currentRowIsHeader = false
+        var firstTableRowIsHeader = false
         var runBold = false
         var runItalic = false
         var runUnderline = false
@@ -121,8 +123,15 @@ object OfficeBinaryParser {
         while (p.eventType != XmlPullParser.END_DOCUMENT) {
             when (p.eventType) {
                 XmlPullParser.START_TAG -> when (localName(p)) {
-                    "tbl" -> inTable = true
-                    "tr" -> inRow = true
+                    "tbl" -> {
+                        inTable = true
+                        firstTableRowIsHeader = false
+                    }
+                    "tr" -> {
+                        inRow = true
+                        currentRowIsHeader = false
+                    }
+                    "tblHeader" -> if (inRow) currentRowIsHeader = true
                     "tc" -> { inCell = true; currentCell.setLength(0) }
                     "p" -> {
                         inParagraph = true
@@ -193,13 +202,30 @@ object OfficeBinaryParser {
                         inCell = false
                     }
                     "tr" -> {
-                        if (inRow && currentRow.length() > 0) currentTableRows.put(currentRow.copyArray())
+                        if (inRow && currentRow.length() > 0) {
+                            if (currentTableRows.length() == 0) firstTableRowIsHeader = currentRowIsHeader
+                            currentTableRows.put(currentRow.copyArray())
+                        }
                         while (currentRow.length() > 0) currentRow.remove(currentRow.length() - 1)
                         inRow = false
+                        currentRowIsHeader = false
                     }
                     "tbl" -> {
                         if (currentTableRows.length() > 0) {
-                            tables.put(JSONObject().put("name", "Table ${tables.length() + 1}").put("headers", JSONArray()).put("rows", currentTableRows.copyArray()))
+                            val headers = if (firstTableRowIsHeader) {
+                                currentTableRows.optJSONArray(0)?.copyArray() ?: JSONArray()
+                            } else {
+                                JSONArray()
+                            }
+                            val dataRows = JSONArray()
+                            val firstDataRow = if (firstTableRowIsHeader) 1 else 0
+                            for (rowIndex in firstDataRow until currentTableRows.length()) {
+                                dataRows.put(currentTableRows.optJSONArray(rowIndex)?.copyArray() ?: JSONArray())
+                            }
+                            tables.put(JSONObject()
+                                .put("name", "Table ${tables.length() + 1}")
+                                .put("headers", headers)
+                                .put("rows", dataRows))
                         }
                         while (currentTableRows.length() > 0) currentTableRows.remove(currentTableRows.length() - 1)
                         inTable = false
