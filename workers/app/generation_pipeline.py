@@ -90,7 +90,7 @@ def _format_reference(source: dict[str, Any], style: str, index: int) -> str:
 
 def _replace_inline_citations(value: str, sources: list[dict[str, Any]], style: str) -> str:
     by_doi = {str(source.get("doi", "")).lower(): (source, index) for index, source in enumerate(sources, start=1)}
-    pattern = re.compile(r"\\{\\{cite:(10\\.[0-9]{4,9}/[^}\\s]{1,180})\\}\\}", re.IGNORECASE)
+    pattern = re.compile(r"\{\{cite:(10\.[0-9]{4,9}/[^}\s]{1,180})\}\}", re.IGNORECASE)
     def replace(match: re.Match[str]) -> str:
         found = by_doi.get(match.group(1).lower())
         if not found:
@@ -406,7 +406,7 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
         if not isinstance(raw_source, dict):
             continue
         doi = str(raw_source.get("doi") or "").strip().lower()
-        if not re.fullmatch(r"10\\.[0-9]{4,9}/[^\\s]{1,180}", doi) or doi in seen_dois:
+        if not re.fullmatch(r"10\.[0-9]{4,9}/[^\s]{1,180}", doi) or doi in seen_dois:
             continue
         seen_dois.add(doi)
         normal_sources.append({
@@ -520,6 +520,10 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                                 run.font.color.rgb = DocxRGBColor.from_string(table_data["headerTextColor"])
                         elif table_data["bandedRows"] and row_index % 2 == 0:
                             _set_docx_cell_shading(cells[column_index], table_data["bandFill"])
+        if data["references"]:
+            doc.add_heading("References", level=1)
+            for reference in data["references"]:
+                doc.add_paragraph(reference)
         doc.save(path)
         created.append(path)
 
@@ -692,6 +696,16 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                                 run.font.color.rgb = _rgb(element["textColor"])
             if item["notes"]:
                 slide.notes_slide.notes_text_frame.text = item["notes"]
+        for start in range(0, len(data["references"]), 5):
+            reference_slide = deck.slides.add_slide(deck.slide_layouts[1])
+            reference_slide.shapes.title.text = "References" if start == 0 else "References (continued)"
+            body = reference_slide.placeholders[1].text_frame
+            body.clear()
+            for reference_index, reference in enumerate(data["references"][start:start + 5]):
+                paragraph = body.paragraphs[0] if reference_index == 0 else body.add_paragraph()
+                paragraph.text = reference
+                paragraph.font.size = Pt(11)
+            reference_slide.notes_slide.notes_text_frame.text = f"Citation style: {data['citationStyle']}. Metadata supplied by Crossref; this does not verify peer-review status."
         deck.save(path)
         created.append(path)
 
@@ -778,6 +792,22 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     cell.alignment = cell_alignment
                 except (KeyError, ValueError, TypeError):
                     continue
+        if data["sources"]:
+            source_sheet = book.create_sheet(title="Sources")
+            source_sheet.append(["Title", "Authors", "Year", "Journal / Publisher", "DOI", "Citation style"])
+            for source in data["sources"]:
+                source_sheet.append([
+                    source["title"],
+                    ", ".join(source["authors"]),
+                    source["year"],
+                    source["containerTitle"] or source["publisher"],
+                    source["doi"],
+                    data["citationStyle"].upper(),
+                ])
+            source_sheet.freeze_panes = "A2"
+            source_sheet.auto_filter.ref = source_sheet.dimensions
+            for column, width in {"A": 48, "B": 32, "C": 10, "D": 28, "E": 32, "F": 16}.items():
+                source_sheet.column_dimensions[column].width = width
         book.save(path)
         created.append(path)
 
@@ -840,6 +870,12 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     ("RIGHTPADDING", (0, 0), (-1, -1), 6),
                 ]))
                 story.extend([pdf_table, Spacer(1, 10)])
+        if data["references"]:
+            story.append(Paragraph("References", styles["Heading2"]))
+            for reference in data["references"]:
+                safe_reference = reference.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                story.append(Paragraph(safe_reference, styles["BodyText"]))
+                story.append(Spacer(1, 4))
         SimpleDocTemplate(str(path), pagesize=A4).build(story)
         created.append(path)
 
