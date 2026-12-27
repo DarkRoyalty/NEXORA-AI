@@ -703,6 +703,7 @@ def test_edited_project_accepts_verified_research_sources():
     }
     validated = _validate_edited_content(content)
     assert validated["sources"][0]["doi"] == "10.1234/example"
+    assert validated["sources"][0]["url"] == "https://doi.org/10.1234/example"
 
 
 def test_edited_project_rejects_mismatched_research_source_url():
