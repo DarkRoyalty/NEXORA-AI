@@ -190,12 +190,33 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     "alignment": raw_style.get("alignment") if raw_style.get("alignment") in ("left", "center", "right", "justify") else "left",
                     "underline": bool(raw_style.get("underline", False)),
                 })
+            raw_runs = item.get("bodyRuns") if isinstance(item.get("bodyRuns"), list) else []
+            body_runs = []
+            for index, paragraph in enumerate(body_text):
+                source_runs = raw_runs[index] if index < len(raw_runs) and isinstance(raw_runs[index], list) else []
+                paragraph_style = body_styles[index]
+                if not source_runs:
+                    source_runs = [{"text": paragraph}]
+                normal_runs = []
+                for raw_run in source_runs[:50]:
+                    if not isinstance(raw_run, dict):
+                        continue
+                    normal_runs.append({
+                        "text": str(raw_run.get("text") or "")[:20000],
+                        "bold": bool(raw_run.get("bold", paragraph_style["bold"])),
+                        "italic": bool(raw_run.get("italic", paragraph_style["italic"])),
+                        "underline": bool(raw_run.get("underline", paragraph_style["underline"])),
+                        "fontSize": max(8, min(48, int(raw_run.get("fontSize", paragraph_style["fontSize"]) or paragraph_style["fontSize"]))),
+                        "textColor": _safe_hex(raw_run.get("textColor"), paragraph_style["textColor"]),
+                    })
+                body_runs.append(normal_runs or [{"text": paragraph, "bold": paragraph_style["bold"], "italic": paragraph_style["italic"], "underline": paragraph_style["underline"], "fontSize": paragraph_style["fontSize"], "textColor": paragraph_style["textColor"]}])
             raw_image = item.get("image") if isinstance(item.get("image"), dict) else {}
             image_data = raw_image.get("data") if isinstance(raw_image.get("data"), str) else ""
             normal_sections.append({
                 "heading": heading,
                 "body": body_text,
                 "bodyStyles": body_styles,
+                "bodyRuns": body_runs,
                 "image": {
                     "data": image_data,
                     "alt": str(raw_image.get("alt") or heading)[:180],
@@ -368,13 +389,15 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
             doc.add_heading(section["heading"], level=1)
             for paragraph_index, paragraph in enumerate(section["body"]):
                 paragraph_obj = doc.add_paragraph()
-                run = paragraph_obj.add_run(paragraph)
                 paragraph_style = section["bodyStyles"][paragraph_index]
-                run.bold = paragraph_style["bold"]
-                run.italic = paragraph_style["italic"]
-                run.font.size = Pt(paragraph_style["fontSize"])
-                run.font.underline = paragraph_style["underline"]
-                run.font.color.rgb = DocxRGBColor.from_string(paragraph_style["textColor"])
+                paragraph_runs = section["bodyRuns"][paragraph_index]
+                for run_spec in paragraph_runs:
+                    run = paragraph_obj.add_run(run_spec["text"])
+                    run.bold = run_spec["bold"]
+                    run.italic = run_spec["italic"]
+                    run.font.size = Pt(run_spec["fontSize"])
+                    run.font.underline = run_spec["underline"]
+                    run.font.color.rgb = DocxRGBColor.from_string(run_spec["textColor"])
                 paragraph_obj.alignment = {
                     "left": WD_ALIGN_PARAGRAPH.LEFT,
                     "center": WD_ALIGN_PARAGRAPH.CENTER,
