@@ -12,7 +12,7 @@ def test_generates_editable_office_files(tmp_path: Path):
         "title": "Quarterly plan",
         "summary": "A concise plan for the next quarter.",
         "sections": [{"heading": "Goals", "body": ["Improve onboarding.", "Measure retention."]}],
-        "slides": [{"title": "Priority", "bullets": ["Onboarding", "Retention"], "notes": "Speaker note"}],
+        "slides": [{"title": "Priority", "bullets": ["Onboarding", "Retention"], "notes": "Speaker note", "design": {"layout": "title_content"}}, {"title": "Revenue", "bullets": [], "design": {"layout": "title_only"}, "charts": [{"type": "bar", "title": "Quarterly revenue", "categories": ["Q1", "Q2", "Q3"], "series": [{"name": "Revenue", "values": [10, 15, 21]}]}]}],
         "sheets": [{"name": "Metrics", "rows": [["Metric", "Target"], ["Activation", "80%"]]}],
     }
     paths = generate_artifacts(
@@ -25,7 +25,12 @@ def test_generates_editable_office_files(tmp_path: Path):
     doc = Document(tmp_path / "Quarterly-plan.docx")
     assert doc.paragraphs[0].text == "Quarterly plan"
     deck = Presentation(tmp_path / "Quarterly-plan.pptx")
-    assert len(deck.slides) == 2
+    assert len(deck.slides) == 3
+    assert len(deck.slides[2].shapes) >= 2
+    editable_chart = next(shape.chart for shape in deck.slides[2].shapes if shape.has_chart)
+    assert editable_chart.series[0].name == "Revenue"
+    assert list(editable_chart.series[0].values) == [10.0, 15.0, 21.0]
+    assert [str(category.label) for category in editable_chart.plots[0].categories] == ["Q1", "Q2", "Q3"]
     workbook = load_workbook(tmp_path / "Quarterly-plan.xlsx")
     assert workbook["Metrics"]["A2"].value == "Activation"
     assert (tmp_path / "Quarterly-plan.pdf").stat().st_size > 500
