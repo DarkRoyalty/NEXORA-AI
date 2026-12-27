@@ -312,7 +312,7 @@ fun OfficeEditorDialog(
                                         updateObjectArray("sheets", index) { it.put("rows", list) }
                                     }, height = 220)
                                     Text(if (isRussian) "Формулы, начинающиеся с =, сохраняются в ячейках. Их пересчёт выполняется в Excel." else "Formulas beginning with = are preserved in cells. Excel performs formula calculation.", color = EditorMuted, fontSize = 9.sp)
-                                    var styleCell by remember(draft, index) { mutableStateOf("A1") }
+                                    var styleCell by remember(index) { mutableStateOf("A1") }
                                     val cellStyles = sheet.optJSONArray("cellStyles") ?: JSONArray()
                                     val activeCellStyle = (0 until cellStyles.length()).mapNotNull { cellStyles.optJSONObject(it) }.firstOrNull { it.optString("cell").equals(styleCell.trim(), ignoreCase = true) } ?: JSONObject()
                                     Text(if (isRussian) "Формат выбранной ячейки" else "Selected cell formatting", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
