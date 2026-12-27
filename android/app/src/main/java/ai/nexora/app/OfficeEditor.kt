@@ -1,6 +1,7 @@
 package ai.nexora.app
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -120,7 +121,7 @@ fun OfficeEditorDialog(
                         "document" -> {
                             EditorField(if (isRussian) "Название" else "Title", content.optString("title"), { text("title", it) })
                             EditorField(if (isRussian) "Краткое описание" else "Summary", content.optString("summary"), { text("summary", it) }, height = 90)
-                            sections.forEachIndexed { index, sectionValue ->
+                            (0 until sections.length()).forEach { index ->
                                 val section = sections.optJSONObject(index) ?: JSONObject()
                                 EditorCard {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -139,7 +140,7 @@ fun OfficeEditorDialog(
                             EditorAction(if (isRussian) "+ Добавить раздел" else "+ Add section") { addObject("sections", JSONObject().put("heading", if (isRussian) "Новый раздел" else "New section").put("body", JSONArray())) }
                         }
                         "slides" -> {
-                            slides.forEachIndexed { index, slideValue ->
+                            (0 until slides.length()).forEach { index ->
                                 val slide = slides.optJSONObject(index) ?: JSONObject()
                                 EditorCard {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -159,7 +160,7 @@ fun OfficeEditorDialog(
                             EditorAction(if (isRussian) "+ Добавить слайд" else "+ Add slide") { addObject("slides", JSONObject().put("title", if (isRussian) "Новый слайд" else "New slide").put("bullets", JSONArray()).put("notes", "")) }
                         }
                         "tables" -> {
-                            tables.forEachIndexed { index, tableValue ->
+                            (0 until tables.length()).forEach { index ->
                                 val table = tables.optJSONObject(index) ?: JSONObject()
                                 EditorCard {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -191,7 +192,7 @@ fun OfficeEditorDialog(
                             EditorAction(if (isRussian) "+ Добавить таблицу" else "+ Add table") { addObject("tables", JSONObject().put("name", "Table ${tables.length() + 1}").put("headers", JSONArray()).put("rows", JSONArray())) }
                         }
                         "sheets" -> {
-                            sheets.forEachIndexed { index, sheetValue ->
+                            (0 until sheets.length()).forEach { index ->
                                 val sheet = sheets.optJSONObject(index) ?: JSONObject()
                                 EditorCard {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,4 +287,4 @@ private fun EditorAction(label: String, onClick: () -> Unit) {
 }
 
 private fun Modifier.clickableEditor(onClick: () -> Unit): Modifier =
-    this.then(androidx.compose.foundation.clickable(onClick = onClick))
+    this.clickable(onClick = onClick)
