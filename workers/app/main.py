@@ -245,6 +245,33 @@ def _validate_edited_content(content: object) -> dict:
                     for value in values
                 ):
                     raise ValueError("Edited slide chart values are invalid")
+        elements = slide.get("elements", [])
+        if not isinstance(elements, list) or len(elements) > 40:
+            raise ValueError("Edited slide elements are invalid or exceed the layer limit")
+        for element in elements:
+            if not isinstance(element, dict) or element.get("type", "text") not in ("text", "rectangle", "ellipse", "line"):
+                raise ValueError("Edited slide element type is invalid")
+            require_text(element.get("text", ""), f"slides[{index}].elements.text", 2000)
+            defaults = {"x": 1.0, "y": 1.0, "width": 4.0, "height": 1.0}
+            for coordinate, default in defaults.items():
+                value = element.get(coordinate, default)
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not __import__("math").isfinite(value):
+                    raise ValueError(f"Edited slide element {coordinate} is invalid")
+            x, y = element.get("x", 1.0), element.get("y", 1.0)
+            width, height = element.get("width", 4.0), element.get("height", 1.0)
+            if not 0 <= x <= 12.8 or not 0 <= y <= 7.0:
+                raise ValueError("Edited slide element position is outside slide bounds")
+            if not 0.3 <= width <= 12.8 or not 0.3 <= height <= 7.0 or x + width > 13.333 or y + height > 7.5:
+                raise ValueError("Edited slide element dimensions exceed slide bounds")
+            for color_key in ("fill", "textColor"):
+                if color_key in element and (not isinstance(element[color_key], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", element[color_key])):
+                    raise ValueError(f"Edited slide element {color_key} is invalid")
+            if "fontSize" in element and (isinstance(element["fontSize"], bool) or not isinstance(element["fontSize"], int) or not 8 <= element["fontSize"] <= 72):
+                raise ValueError("Edited slide element font size is invalid")
+            if "bold" in element and not isinstance(element["bold"], bool):
+                raise ValueError("Edited slide element bold option is invalid")
+            if element.get("alignment", "left") not in ("left", "center", "right"):
+                raise ValueError("Edited slide element alignment is invalid")
 
     for index, table in enumerate(content.get("tables", [])):
         if not isinstance(table, dict):
