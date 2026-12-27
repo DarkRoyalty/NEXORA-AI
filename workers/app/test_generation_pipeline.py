@@ -338,7 +338,7 @@ def test_research_inline_citations_and_formatted_bibliography_across_office_form
         "sources": [source],
         "sections": [{"heading": "Evidence", "body": [marker]}],
         "slides": [{"title": "Findings", "bullets": [marker]}],
-        "sheets": [{"name": "Data", "rows": [["Metric", "Value"], ["Evidence", 1]]}],
+        "sheets": [{"name": "Data", "rows": [["Metric", "Value"], ["Evidence", marker]]}],
         "tables": [],
     }
 
@@ -375,4 +375,5 @@ def test_research_inline_citations_and_formatted_bibliography_across_office_form
     assert "Sources" in workbook.sheetnames
     assert workbook["Sources"]["E2"].value == "10.1234/example"
     assert workbook["Sources"]["F2"].value == "APA"
+    assert workbook["Data"]["B2"].value.endswith("(Lovelace, 2024)")
 
