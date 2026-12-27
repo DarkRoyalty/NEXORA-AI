@@ -85,6 +85,20 @@ fun OfficeEditorDialog(
         array.put(value)
         replaceArray(key, array)
     }
+    fun updateParagraphStyle(sectionIndex: Int, paragraphIndex: Int, styleKey: String, value: Any) {
+        mutate { root ->
+            val sectionArray = root.optJSONArray("sections") ?: JSONArray()
+            val section = sectionArray.optJSONObject(sectionIndex) ?: JSONObject()
+            val styles = section.optJSONArray("bodyStyles") ?: JSONArray()
+            while (styles.length() <= paragraphIndex) styles.put(JSONObject())
+            val style = styles.optJSONObject(paragraphIndex) ?: JSONObject()
+            style.put(styleKey, value)
+            styles.put(paragraphIndex, style)
+            section.put("bodyStyles", styles)
+            sectionArray.put(sectionIndex, section)
+            root.put("sections", sectionArray)
+        }
+    }
     fun moveObject(key: String, index: Int, delta: Int) {
         val array = JSONObject(draft).optJSONArray(key) ?: JSONArray()
         val target = index + delta
@@ -148,6 +162,31 @@ fun OfficeEditorDialog(
                                         value.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }.forEach { paragraphs.put(it.trim()) }
                                         updateObjectArray("sections", index) { it.put("body", paragraphs) }
                                     }, height = 170)
+                                    val bodyStyles = section.optJSONArray("bodyStyles") ?: JSONArray()
+                                    if (body.length() > 0) {
+                                        Text(if (isRussian) "Форматирование абзацев" else "Paragraph formatting", color = EditorMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        (0 until body.length()).forEach { paragraphIndex ->
+                                            val paragraphStyle = bodyStyles.optJSONObject(paragraphIndex) ?: JSONObject()
+                                            val paragraphBold = paragraphStyle.optBoolean("bold", false)
+                                            val paragraphItalic = paragraphStyle.optBoolean("italic", false)
+                                            val paragraphSize = paragraphStyle.optInt("fontSize", 11).coerceIn(9, 24)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Text(
+                                                    (paragraphIndex + 1).toString() + ". " + body.optString(paragraphIndex),
+                                                    color = EditorText,
+                                                    fontSize = 9.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                EditorAction(if (paragraphBold) "B" else "b") { updateParagraphStyle(index, paragraphIndex, "bold", !paragraphBold) }
+                                                EditorAction(if (paragraphItalic) "I" else "i") { updateParagraphStyle(index, paragraphIndex, "italic", !paragraphItalic) }
+                                                EditorAction("−") { updateParagraphStyle(index, paragraphIndex, "fontSize", (paragraphSize - 1).coerceAtLeast(9)) }
+                                                Text("$paragraphSize", color = EditorMuted, fontSize = 9.sp)
+                                                EditorAction("+") { updateParagraphStyle(index, paragraphIndex, "fontSize", (paragraphSize + 1).coerceAtMost(24)) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             EditorAction(if (isRussian) "+ Добавить раздел" else "+ Add section") { addObject("sections", JSONObject().put("heading", if (isRussian) "Новый раздел" else "New section").put("body", JSONArray())) }
