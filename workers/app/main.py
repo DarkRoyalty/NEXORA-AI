@@ -106,7 +106,7 @@ async def queue_worker() -> None:
                         await asyncio.to_thread(
                             redis_client.hset,
                             f"nexora:job:{job_id}",
-                            mapping={"status": "failed", "message": f"Generation failed: {str(exc)[:400]}"},
+                            mapping={"status": "failed", "message": "Generation failed. Please retry or contact support."},
                         )
                 except Exception:
                     pass
