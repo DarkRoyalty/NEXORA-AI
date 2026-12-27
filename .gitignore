@@ -1,0 +1,17 @@
+.gradle/
+**/build/
+.idea/
+*.iml
+local.properties
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+dist/
+*.egg-info/
+.DS_Store
+*.log
