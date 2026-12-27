@@ -372,6 +372,57 @@ fun main() {
                 call.respond(projects)
             }
 
+            get("/v1/projects/{id}/artifacts/{index}/download-url") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@get
+                }
+                val id = call.parameters["id"]
+                val parsedId = id?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                val index = call.parameters["index"]?.toIntOrNull()
+                if (id.isNullOrBlank() || parsedId == null || parsedId.toString() != id.lowercase() || index == null || index < 0) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_artifact_reference"))
+                    return@get
+                }
+                val allowed = try {
+                    consumeRateLimit(redisPool, rateLimitKey("artifact-download", call.request.local.remoteAddress), limit = 30)
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                    return@get
+                }
+                if (!allowed) {
+                    call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                    return@get
+                }
+                val fields = try {
+                    redisPool.resource.use { it.hgetAll("nexora:job:$id") }
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "project_service_unavailable"))
+                    return@get
+                }
+                if (fields.isNullOrEmpty() || fields["ownerId"] != user.id) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("error" to "project_not_found"))
+                    return@get
+                }
+                val artifacts = runCatching { json.parseToJsonElement(fields["artifacts"] ?: "[]").jsonArray }.getOrNull()
+                val artifact = artifacts?.getOrNull(index)?.let { runCatching { it.jsonObject }.getOrNull() }
+                val key = artifact?.get("key")?.jsonPrimitive?.content
+                if (key.isNullOrBlank() || !key.startsWith("projects/$id/")) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("error" to "artifact_not_found"))
+                    return@get
+                }
+                val downloadUrl = try {
+                    withContext(Dispatchers.IO) { requestShortLivedArtifactUrl(key) }
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "artifact_download_unavailable"))
+                    return@get
+                }
+                call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                call.respond(mapOf("downloadUrl" to downloadUrl, "expiresIn" to 300))
+            }
             get("/v1/projects/{id}") {
                 val token = call.bearerToken()
                 val user = token?.let { runCatching { authRepository.authenticate(it) }.getOrNull() }
