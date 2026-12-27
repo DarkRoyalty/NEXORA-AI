@@ -50,6 +50,56 @@ def _rgb(value: str) -> RGBColor:
     return RGBColor.from_string(value)
 
 
+def _source_author_label(source: dict[str, Any]) -> str:
+    authors = source.get("authors") or []
+    names = [str(name).strip() for name in authors if str(name).strip()]
+    if not names:
+        return str(source.get("title") or "Untitled")[:40]
+    surnames = [name.split()[-1] for name in names]
+    if len(surnames) == 1:
+        return surnames[0]
+    if len(surnames) == 2:
+        return f"{surnames[0]} & {surnames[1]}"
+    return f"{surnames[0]} et al."
+
+
+def _format_in_text_citation(source: dict[str, Any], style: str, index: int) -> str:
+    if style == "numeric":
+        return f"[{index}]"
+    author = _source_author_label(source)
+    year = str(source.get("year") or "n.d.")
+    if style == "mla":
+        return f"({author})"
+    return f"({author}, {year})" if style == "apa" else f"({author} {year})"
+
+
+def _format_reference(source: dict[str, Any], style: str, index: int) -> str:
+    authors = ", ".join(source.get("authors") or []) or "Author not listed"
+    title = str(source.get("title") or "Untitled")
+    year = str(source.get("year") or "n.d.")
+    venue = str(source.get("containerTitle") or source.get("publisher") or "Publication metadata")
+    doi_url = str(source.get("url") or "")
+    if style == "numeric":
+        return f"[{index}] {authors}. {title}. {venue}. {year}. {doi_url}"
+    if style == "mla":
+        return f'{authors}. "{title}." {venue}, {year}, {doi_url}.'
+    if style == "chicago":
+        return f'{authors}. "{title}." {venue} ({year}). {doi_url}.'
+    return f"{authors} ({year}). {title}. {venue}. {doi_url}"
+
+
+def _replace_inline_citations(value: str, sources: list[dict[str, Any]], style: str) -> str:
+    by_doi = {str(source.get("doi", "")).lower(): (source, index) for index, source in enumerate(sources, start=1)}
+    pattern = re.compile(r"\\{\\{cite:(10\\.[0-9]{4,9}/[^}\\s]{1,180})\\}\\}", re.IGNORECASE)
+    def replace(match: re.Match[str]) -> str:
+        found = by_doi.get(match.group(1).lower())
+        if not found:
+            return "(source unavailable)"
+        source, index = found
+        return _format_in_text_citation(source, style, index)
+    return pattern.sub(replace, value)
+
+
 
 
 def _set_pptx_cell_borders(cell, color: str) -> None:
@@ -349,7 +399,37 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                 "borderColor": _safe_hex(item.get("borderColor"), "D8D0E2"),
                 "alignment": item.get("alignment") if item.get("alignment") in ("left", "center", "right") else "left",
             })
-    return {"title": title, "summary": summary, "sections": normal_sections, "slides": normal_slides, "sheets": normal_sheets, "tables": normal_tables, "pageLayout": page_layout, "style": {"bold": bool(style.get("bold", False)), "italic": bool(style.get("italic", False)), "fontSize": max(9, min(18, int(style.get("fontSize", 11) or 11)))}}
+    raw_sources = data.get("sources") if isinstance(data.get("sources"), list) else []
+    normal_sources = []
+    seen_dois = set()
+    for raw_source in raw_sources[:100]:
+        if not isinstance(raw_source, dict):
+            continue
+        doi = str(raw_source.get("doi") or "").strip().lower()
+        if not re.fullmatch(r"10\\.[0-9]{4,9}/[^\\s]{1,180}", doi) or doi in seen_dois:
+            continue
+        seen_dois.add(doi)
+        normal_sources.append({
+            "title": str(raw_source.get("title") or "Untitled")[:400],
+            "authors": [str(author)[:100] for author in (raw_source.get("authors") or [])[:8]],
+            "year": str(raw_source.get("year") or "")[:8],
+            "containerTitle": str(raw_source.get("containerTitle") or "")[:240],
+            "publisher": str(raw_source.get("publisher") or "")[:200],
+            "doi": doi,
+            "url": f"https://doi.org/{doi}",
+        })
+    citation_style = data.get("citationStyle") if data.get("citationStyle") in ("apa", "mla", "chicago", "numeric") else "apa"
+    for section in normal_sections:
+        section["body"] = [_replace_inline_citations(paragraph, normal_sources, citation_style) for paragraph in section["body"]]
+        for paragraph_runs in section["bodyRuns"]:
+            for run in paragraph_runs:
+                run["text"] = _replace_inline_citations(run["text"], normal_sources, citation_style)
+    for slide in normal_slides:
+        slide["bullets"] = [_replace_inline_citations(bullet, normal_sources, citation_style) for bullet in slide["bullets"]]
+    normal_sections = [section for section in normal_sections if section["heading"].strip().lower() not in ("verified references", "references", "проверенные источники", "источники")]
+    normal_slides = [slide for slide in normal_slides if not slide["title"].strip().lower().startswith(("references", "источники"))]
+    normal_sheets = [sheet for sheet in normal_sheets if sheet["name"].strip().lower() != "sources"]
+    return {"title": title, "summary": summary, "sections": normal_sections, "slides": normal_slides, "sheets": normal_sheets, "tables": normal_tables, "sources": normal_sources, "citationStyle": citation_style, "references": [_format_reference(source, citation_style, index) for index, source in enumerate(normal_sources, start=1)], "pageLayout": page_layout, "style": {"bold": bool(style.get("bold", False)), "italic": bool(style.get("italic", False)), "fontSize": max(9, min(18, int(style.get("fontSize", 11) or 11)))}}
 
 
 def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_name: str, output_dir: Path) -> list[Path]:
