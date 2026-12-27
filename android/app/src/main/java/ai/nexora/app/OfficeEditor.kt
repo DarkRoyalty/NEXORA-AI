@@ -240,6 +240,50 @@ fun OfficeEditorDialog(
             slide.put("charts", charts)
         }
     }
+    fun updateSlideElement(slideIndex: Int, elementIndex: Int, block: (JSONObject) -> Unit) {
+        updateObjectArray("slides", slideIndex) { slide ->
+            val elements = slide.optJSONArray("elements") ?: JSONArray()
+            val element = JSONObject((elements.optJSONObject(elementIndex) ?: JSONObject()).toString())
+            block(element)
+            elements.put(elementIndex, element)
+            slide.put("elements", elements)
+        }
+    }
+    fun addSlideElement(slideIndex: Int, type: String) {
+        updateObjectArray("slides", slideIndex) { slide ->
+            val elements = slide.optJSONArray("elements") ?: JSONArray()
+            if (elements.length() < 40) elements.put(JSONObject()
+                .put("type", type)
+                .put("text", if (type == "text") (if (isRussian) "Новый текстовый блок" else "New text block") else "")
+                .put("x", 1.0).put("y", 1.0).put("width", 4.0).put("height", 1.0)
+                .put("fill", "B88CFF").put("textColor", "24202A")
+                .put("fontSize", 20).put("bold", false).put("alignment", "left"))
+            slide.put("elements", elements)
+        }
+    }
+    fun removeSlideElement(slideIndex: Int, elementIndex: Int) {
+        updateObjectArray("slides", slideIndex) { slide ->
+            val elements = slide.optJSONArray("elements") ?: JSONArray()
+            val rebuilt = JSONArray()
+            for (i in 0 until elements.length()) if (i != elementIndex) rebuilt.put(elements.opt(i))
+            slide.put("elements", rebuilt)
+        }
+    }
+    fun moveSlideElement(slideIndex: Int, elementIndex: Int, delta: Int) {
+        updateObjectArray("slides", slideIndex) { slide ->
+            val elements = slide.optJSONArray("elements") ?: JSONArray()
+            val target = elementIndex + delta
+            if (target in 0 until elements.length()) {
+                val values = (0 until elements.length()).map { elements.opt(it) }.toMutableList()
+                val selected = values.removeAt(elementIndex)
+                values.add(target, selected)
+                val reordered = JSONArray()
+                values.forEach { reordered.put(it) }
+                slide.put("elements", reordered)
+            }
+        }
+    }
+
     fun addSlideChart(slideIndex: Int) {
         updateObjectArray("slides", slideIndex) { slide ->
             val charts = slide.optJSONArray("charts") ?: JSONArray()
@@ -511,6 +555,54 @@ fun OfficeEditorDialog(
                                         onImageUpdate = { key, value -> updateObjectArray("slides", index) { item -> val image = item.optJSONObject("image") ?: JSONObject(); image.put(key, value); item.put("image", image) } },
                                         onRemove = { updateObjectArray("slides", index) { it.put("image", JSONObject()) } }
                                     )
+                                    val elements = slide.optJSONArray("elements") ?: JSONArray()
+                                    Text(if (isRussian) "Свободные элементы и слои" else "Freeform elements & layers", color = EditorAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (isRussian) "Координаты и размеры задаются в дюймах. Верхний элемент списка находится выше в порядке слоёв." else "Position and size use inches. Items later in the list are rendered above earlier layers.", color = EditorMuted, fontSize = 9.sp)
+                                    (0 until elements.length()).forEach { elementIndex ->
+                                        val element = elements.optJSONObject(elementIndex) ?: JSONObject()
+                                        EditorCard {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text((if (isRussian) "Слой " else "Layer ") + (elementIndex + 1) + " · " + element.optString("type", "text"), color = EditorText, modifier = Modifier.weight(1f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                                EditorAction("↑") { moveSlideElement(index, elementIndex, -1) }
+                                                EditorAction("↓") { moveSlideElement(index, elementIndex, 1) }
+                                                EditorAction(if (isRussian) "Удалить" else "Remove") { removeSlideElement(index, elementIndex) }
+                                            }
+                                            val elementType = element.optString("type", "text")
+                                            val elementTypes = listOf("text", "rectangle", "ellipse", "line")
+                                            EditorAction((if (isRussian) "Тип: " else "Type: ") + elementType) {
+                                                updateSlideElement(index, elementIndex) { it.put("type", elementTypes[(elementTypes.indexOf(elementType).coerceAtLeast(0) + 1) % elementTypes.size]) }
+                                            }
+                                            EditorField(if (isRussian) "Текст / подпись" else "Text / label", element.optString("text"), { value -> updateSlideElement(index, elementIndex) { it.put("text", value.take(2000)) } }, height = 66)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Box(Modifier.weight(1f)) { EditorField("X (in)", element.optDouble("x", 1.0).toString(), { value -> value.toDoubleOrNull()?.let { updateSlideElement(index, elementIndex) { item -> item.put("x", it) } } }, height = 54) }
+                                                Box(Modifier.weight(1f)) { EditorField("Y (in)", element.optDouble("y", 1.0).toString(), { value -> value.toDoubleOrNull()?.let { updateSlideElement(index, elementIndex) { item -> item.put("y", it) } } }, height = 54) }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Box(Modifier.weight(1f)) { EditorField(if (isRussian) "Ширина (in)" else "Width (in)", element.optDouble("width", 4.0).toString(), { value -> value.toDoubleOrNull()?.let { updateSlideElement(index, elementIndex) { item -> item.put("width", it) } } }, height = 54) }
+                                                Box(Modifier.weight(1f)) { EditorField(if (isRussian) "Высота (in)" else "Height (in)", element.optDouble("height", 1.0).toString(), { value -> value.toDoubleOrNull()?.let { updateSlideElement(index, elementIndex) { item -> item.put("height", it) } } }, height = 54) }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Box(Modifier.weight(1f)) { EditorField(if (isRussian) "Заливка HEX" else "Fill HEX", element.optString("fill", "B88CFF"), { value -> updateSlideElement(index, elementIndex) { it.put("fill", value.trim().removePrefix("#").uppercase().take(6)) } }, height = 54) }
+                                                Box(Modifier.weight(1f)) { EditorField(if (isRussian) "Цвет текста HEX" else "Text HEX", element.optString("textColor", "24202A"), { value -> updateSlideElement(index, elementIndex) { it.put("textColor", value.trim().removePrefix("#").uppercase().take(6)) } }, height = 54) }
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                val fontSize = element.optInt("fontSize", 20).coerceIn(8, 72)
+                                                EditorAction("−") { updateSlideElement(index, elementIndex) { it.put("fontSize", (fontSize - 1).coerceAtLeast(8)) } }
+                                                Text("$fontSize pt", color = EditorText, fontSize = 9.sp)
+                                                EditorAction("+") { updateSlideElement(index, elementIndex) { it.put("fontSize", (fontSize + 1).coerceAtMost(72)) } }
+                                                val bold = element.optBoolean("bold", false)
+                                                EditorAction(if (bold) "B" else "b") { updateSlideElement(index, elementIndex) { it.put("bold", !bold) } }
+                                                val alignment = element.optString("alignment", "left")
+                                                EditorAction((if (isRussian) "Выравнивание: " else "Align: ") + alignment) { updateSlideElement(index, elementIndex) { it.put("alignment", when (alignment) { "left" -> "center"; "center" -> "right"; else -> "left" }) } }
+                                            }
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        EditorAction(if (isRussian) "+ Текст" else "+ Text") { addSlideElement(index, "text") }
+                                        EditorAction(if (isRussian) "+ Прямоугольник" else "+ Rectangle") { addSlideElement(index, "rectangle") }
+                                        EditorAction(if (isRussian) "+ Эллипс" else "+ Ellipse") { addSlideElement(index, "ellipse") }
+                                        EditorAction(if (isRussian) "+ Линия" else "+ Line") { addSlideElement(index, "line") }
+                                    }
                                     val slideTable = slide.optJSONObject("table") ?: JSONObject()
                                     val slideTableHeaders = slideTable.optJSONArray("headers") ?: JSONArray()
                                     Text(if (isRussian) "Редактируемая таблица PowerPoint" else "Editable PowerPoint table", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
