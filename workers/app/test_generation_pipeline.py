@@ -288,3 +288,32 @@ def test_embeds_uploaded_images_in_docx_and_pptx(tmp_path: Path):
     assert pictures[0]._element.nvPicPr.cNvPr.get("descr") == "Slide reference"
     pdf_bytes = (tmp_path / "Visual-report.pdf").read_bytes()
     assert b"/Subtype /Image" in pdf_bytes
+
+
+
+def test_generates_docx_with_multiple_formatted_runs_in_one_paragraph(tmp_path: Path):
+    content = {
+        "title": "Rich text",
+        "summary": "Mixed formatting",
+        "sections": [{
+            "heading": "Inline styles",
+            "body": ["Bold and regular text"],
+            "bodyStyles": [{"alignment": "left", "fontSize": 12}],
+            "bodyRuns": [[
+                {"text": "Bold", "bold": True, "fontSize": 16, "textColor": "AA22CC"},
+                {"text": " and "},
+                {"text": "regular", "italic": True, "underline": True, "fontSize": 11, "textColor": "1166AA"},
+            ]],
+        }],
+    }
+    generate_artifacts(content=content, formats=["DOCX"], project_name="Rich text", output_dir=tmp_path)
+    document = Document(tmp_path / "Rich-text.docx")
+    paragraph = next(p for p in document.paragraphs if p.text == "Bold and regular")
+    assert len(paragraph.runs) == 3
+    assert paragraph.runs[0].bold is True
+    assert paragraph.runs[0].font.size.pt == 16
+    assert str(paragraph.runs[0].font.color.rgb) == "AA22CC"
+    assert paragraph.runs[1].text == " and "
+    assert paragraph.runs[2].italic is True
+    assert paragraph.runs[2].underline is True
+    assert str(paragraph.runs[2].font.color.rgb) == "1166AA"
