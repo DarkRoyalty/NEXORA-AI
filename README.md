@@ -19,21 +19,32 @@ AI Office & Document Generation Platform.
 
 ## Run the local API stack
 
-1. Copy `.env.example` to `.env` and change local development passwords.
-2. Configure an OpenAI-compatible provider in the worker environment:
-   - `AI_PROVIDER=openai_compatible`
-   - `AI_BASE_URL=https://your-provider.example/v1`
-   - `AI_MODEL=your-model-name`
-   - `AI_API_KEY=your-server-side-secret`
-3. Keep the provider key only in the server environment. Never add it to Android, source control, or client-visible configuration.
-4. Run `docker compose up --build`.
-5. API health: `http://localhost:8080/health`.
-6. Worker health: `http://localhost:8090/health`.
-7. MinIO console: `http://localhost:9001` (local development credentials are configured in `.env`).
+The repository includes a complete local Docker Compose stack: PostgreSQL, Redis, MinIO, the Kotlin API and the Python worker. Authentication works without an AI provider.
 
-For local Android emulator downloads, `S3_PUBLIC_ENDPOINT` defaults to `http://10.0.2.2:9000` for the Android emulator; use the host LAN address for a physical device and a public HTTPS endpoint in deployment; for a physical device or deployment, set it to an endpoint reachable by that client.
+On Windows, with Docker Desktop running, start PowerShell in the repository and run:
 
-The Android debug build targets the Android emulator host at `http://10.0.2.2:8080`. A physical device needs a reachable API host configured through the Android build configuration.
+```powershell
+.\scripts\dev-up.ps1
+```
+
+The script creates a private `.env` with fresh local secrets on first run, builds the containers and waits for the API health endpoint. The `.env` file is ignored by Git. To start manually instead, copy `.env.example` to `.env`, replace the local passwords and internal token with strong random values, then run `docker compose up --build -d`.
+
+Local endpoints:
+- API health: `http://localhost:8080/health`
+- Worker health: `http://localhost:8090/health`
+- MinIO console: `http://localhost:9001`
+
+The Android debug build defaults to `http://10.0.2.2:8080`, which reaches the host computer from the Android emulator. For a physical phone on the same Wi-Fi, build with the computer's LAN address, for example:
+
+```powershell
+gradle :android:app:assembleDebug -PnexoraDebugApiBaseUrl=http://192.168.1.20:8080
+```
+
+Replace the example address with the computer's actual LAN IP and allow inbound connections to the API port in the local firewall. For a remote deployment, use HTTPS and set `-PnexoraDebugApiBaseUrl=https://your-api-host` (or `NEXORA_DEBUG_API_BASE_URL`). Release builds can be configured with `-PnexoraApiBaseUrl=https://your-api-host` or `NEXORA_API_BASE_URL`.
+
+AI generation remains disabled by default (`AI_PROVIDER=none`), so registration, login and local office-file editing can be tested without provider credentials. To enable generation, configure `AI_PROVIDER=openai_compatible`, `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` in the server-side `.env` only. Never put provider credentials in Android or source control.
+
+For artifact downloads, `S3_PUBLIC_ENDPOINT` defaults to `http://10.0.2.2:9000` for the Android emulator. For a physical phone, set it to the computer's LAN address; for deployment, use a public HTTPS endpoint reachable by the client.
 
 ## Project API
 
