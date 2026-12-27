@@ -13,6 +13,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import redis.clients.jedis.JedisPool
 import java.net.URI
 import java.time.Instant
@@ -33,7 +34,8 @@ data class ProjectJob(
     val formats: List<String>,
     val status: String,
     val message: String,
-    val createdAt: String
+    val createdAt: String,
+    val artifacts: JsonElement? = null
 )
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -131,7 +133,8 @@ fun main() {
                         formats = formats,
                         status = fields["status"] ?: "unknown",
                         message = fields["message"] ?: "",
-                        createdAt = fields["createdAt"] ?: ""
+                        createdAt = fields["createdAt"] ?: "",
+                        artifacts = runCatching { json.parseToJsonElement(fields["artifacts"] ?: "[]") }.getOrNull()
                     )
                 )
             }
