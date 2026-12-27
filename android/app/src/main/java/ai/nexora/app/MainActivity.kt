@@ -669,6 +669,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
     var previewFile by remember { mutableStateOf<java.io.File?>(null) }
     var previewTitle by remember { mutableStateOf("") }
     var officePreviewOpen by remember { mutableStateOf(false) }
+    var officeEditorOpen by remember { mutableStateOf(false) }
     var officePreviewContent by remember { mutableStateOf<String?>(null) }
     var officePreviewTitle by remember { mutableStateOf("") }
     var officePreviewIsBinary by remember { mutableStateOf(false) }
@@ -880,151 +881,10 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.55f))) {
                         Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(if (isRussian) "Редактор документа" else "Document editor", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(if (isRussian) "Изменения сохраняются как новая версия. Исходные файлы останутся без изменений." else "Edits are saved as a new version. Original files remain unchanged.", color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
-                            if (!isEditingContent) {
-                                Button(onClick = {
-                                    val source = project.contentJson?.let { runCatching { JSONObject(it) }.getOrNull() }
-                                    editTitle = source?.optString("title").orEmpty().ifBlank { project.preview.title }
-                                    editSummary = source?.optString("summary").orEmpty().ifBlank { project.preview.summary }
-                                    editBody = source?.optJSONArray("sections")?.let { sections ->
-                                        (0 until sections.length()).joinToString("\n\n") { index ->
-                                            val section = sections.optJSONObject(index) ?: JSONObject()
-                                            val heading = section.optString("heading")
-                                            val body = section.optJSONArray("body") ?: JSONArray()
-                                            (if (heading.isNotBlank()) heading + "\n" else "") + (0 until body.length()).joinToString("\n\n") { body.optString(it) }
-                                        }
-                                    }.orEmpty().ifBlank { project.preview.sections.joinToString("\n\n") { section -> (if (section.heading.isNotBlank()) section.heading + "\n" else "") + section.body.joinToString("\n\n") } }
-                                    editTables = source?.optJSONArray("tables")?.let { array ->
-                                        (0 until array.length()).joinToString("\n\n") { index ->
-                                            val table = array.optJSONObject(index) ?: JSONObject()
-                                            val headers = table.optJSONArray("headers") ?: JSONArray()
-                                            val rows = table.optJSONArray("rows") ?: JSONArray()
-                                            buildString {
-                                                append(table.optString("name", "Table")).append("\n")
-                                                append((0 until headers.length()).joinToString("\t") { headers.optString(it) })
-                                                for (rowIndex in 0 until rows.length()) {
-                                                    val row = rows.optJSONArray(rowIndex) ?: JSONArray()
-                                                    append("\n").append((0 until row.length()).joinToString("\t") { row.optString(it) })
-                                                }
-                                            }
-                                        }
-                                    }.orEmpty()
-                                    editSlides = source?.optJSONArray("slides")?.let { array ->
-                                        (0 until array.length()).joinToString("\n\n") { index ->
-                                            val slide = array.optJSONObject(index) ?: JSONObject()
-                                            val bullets = slide.optJSONArray("bullets") ?: JSONArray()
-                                            buildString {
-                                                append(slide.optString("title")).append("\n")
-                                                for (bulletIndex in 0 until bullets.length()) append("- ").append(bullets.optString(bulletIndex)).append("\n")
-                                            }.trimEnd()
-                                        }
-                                    }.orEmpty()
-                                    editSheets = source?.optJSONArray("sheets")?.let { array ->
-                                        (0 until array.length()).joinToString("\n\n") { index ->
-                                            val sheet = array.optJSONObject(index) ?: JSONObject()
-                                            val rows = sheet.optJSONArray("rows") ?: JSONArray()
-                                            buildString {
-                                                append("Sheet: ").append(sheet.optString("name", "Data")).append("\n")
-                                                for (rowIndex in 0 until rows.length()) {
-                                                    val row = rows.optJSONArray(rowIndex) ?: JSONArray()
-                                                    append((0 until row.length()).joinToString("\t") { row.optString(it) }).append("\n")
-                                                }
-                                            }.trimEnd()
-                                        }
-                                    }.orEmpty()
-                                    val style = source?.optJSONObject("style")
-                                    editBold = style?.optBoolean("bold", false) ?: false
-                                    editItalic = style?.optBoolean("italic", false) ?: false
-                                    isEditingContent = true
-                                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))) {
-                                    Text(if (isRussian) "✎  Открыть Office-редактор" else "✎  Open Office editor", fontWeight = FontWeight.Bold)
-                                }
-                            } else {
-                                OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (isRussian) "Заголовок документа" else "Document title") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
-                                OutlinedTextField(value = editSummary, onValueChange = { editSummary = it }, modifier = Modifier.fillMaxWidth().height(100.dp), label = { Text(if (isRussian) "Краткое описание" else "Summary") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
-                                Text(if (isRussian) "Форматирование текста" else "Text formatting", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { editBold = !editBold }, colors = ButtonDefaults.buttonColors(containerColor = if (editBold) Accent else Panel, contentColor = if (editBold) Color(0xFF21152F) else TextPrimary)) { Text("B", fontWeight = FontWeight.Bold) }
-                                    Button(onClick = { editItalic = !editItalic }, colors = ButtonDefaults.buttonColors(containerColor = if (editItalic) Accent else Panel, contentColor = if (editItalic) Color(0xFF21152F) else TextPrimary)) { Text("I", fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
-                                }
-                                OutlinedTextField(value = editBody, onValueChange = { editBody = it }, modifier = Modifier.fillMaxWidth().height(230.dp), label = { Text(if (isRussian) "Текст документа" else "Document text") }, placeholder = { Text(if (isRussian) "Пустая строка разделяет абзацы" else "Separate paragraphs with a blank line") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
-                                Text(if (isRussian) "Таблицы документа" else "Document tables", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                OutlinedTextField(value = editTables, onValueChange = { editTables = it }, modifier = Modifier.fillMaxWidth().height(150.dp), label = { Text(if (isRussian) "Название таблицы, затем строки через Tab" else "Table name, then tab-separated rows") }, placeholder = { Text("Overview\nMetric\tTarget\nGrowth\t12%") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
-                                Text(if (isRussian) "Слайды презентации" else "Presentation slides", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                OutlinedTextField(value = editSlides, onValueChange = { editSlides = it }, modifier = Modifier.fillMaxWidth().height(160.dp), label = { Text(if (isRussian) "Заголовок слайда и пункты с - " else "Slide title and bullets prefixed with - ") }, placeholder = { Text("Introduction\n- First point\n- Second point\n\nNext slide\n- Another point") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
-                                Text(if (isRussian) "Листы электронной таблицы" else "Spreadsheet sheets", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                OutlinedTextField(value = editSheets, onValueChange = { editSheets = it }, modifier = Modifier.fillMaxWidth().height(170.dp), label = { Text(if (isRussian) "Sheet: Имя, далее строки через Tab" else "Sheet: Name, then tab-separated rows") }, placeholder = { Text("Sheet: Budget\nItem\tAmount\nRent\t=SUM(B2:B2)") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
-                                Text(if (isRussian) "Формулы Excel, начинающиеся с =, сохраняются как формулы. Блоки разделяются пустой строкой." else "Excel formulas beginning with = are kept as formulas. Separate blocks with a blank line.", color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            isSavingEdits = true
-                                            versionMessage = ""
-                                            try {
-                                                val content = project.contentJson?.let { JSONObject(it) } ?: JSONObject()
-                                                val sections = JSONArray()
-                                                val paragraphs = editBody.trim().split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }
-                                                sections.put(JSONObject().put("heading", "Content").put("body", JSONArray(paragraphs)))
-                                                val tables = JSONArray()
-                                                editTables.split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotBlank() }.forEach { blockText ->
-                                                    val lines = blockText.lines()
-                                                    if (lines.size >= 2) {
-                                                        val headers = JSONArray()
-                                                        lines[1].split('\t').forEach { headers.put(it) }
-                                                        val rows = JSONArray()
-                                                        lines.drop(2).filter { it.isNotBlank() }.forEach { line ->
-                                                            val row = JSONArray()
-                                                            line.split('\t').forEach { row.put(it) }
-                                                            rows.put(row)
-                                                        }
-                                                        tables.put(JSONObject().put("name", lines[0].take(120)).put("headers", headers).put("rows", rows))
-                                                    }
-                                                }
-                                                val slides = JSONArray()
-                                                editSlides.split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotBlank() }.forEach { blockText ->
-                                                    val lines = blockText.lines().filter { it.isNotBlank() }
-                                                    if (lines.isNotEmpty()) {
-                                                        val bullets = JSONArray()
-                                                        lines.drop(1).filter { it.startsWith("- ") || it.startsWith("• ") }.forEach { bullets.put(it.drop(2).trim()) }
-                                                        val previousSlides = content.optJSONArray("slides")
-                                                        val previousNotes = previousSlides?.optJSONObject(slides.length())?.optString("notes").orEmpty()
-                                                        slides.put(JSONObject().put("title", lines[0].take(180)).put("bullets", bullets).put("notes", previousNotes))
-                                                    }
-                                                }
-                                                val sheets = JSONArray()
-                                                editSheets.split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotBlank() }.forEach { blockText ->
-                                                    val lines = blockText.lines()
-                                                    val name = lines.firstOrNull()?.removePrefix("Sheet: ")?.take(31)?.ifBlank { "Data" } ?: "Data"
-                                                    val rows = JSONArray()
-                                                    lines.drop(1).filter { it.isNotBlank() }.forEach { line ->
-                                                        val row = JSONArray()
-                                                        line.split('\t').forEach { row.put(it) }
-                                                        rows.put(row)
-                                                    }
-                                                    sheets.put(JSONObject().put("name", name).put("rows", rows))
-                                                }
-                                                content.put("title", editTitle.trim())
-                                                    .put("summary", editSummary.trim())
-                                                    .put("sections", sections)
-                                                    .put("tables", tables)
-                                                    .put("slides", slides)
-                                                    .put("sheets", sheets)
-                                                    .put("style", JSONObject().put("bold", editBold).put("italic", editItalic).put("fontSize", 11))
-                                                val saved = ProjectApi.createEditedVersion(project.rootProjectId, "Edited document, tables, slides and workbook", project.formats, content.toString())
-                                                selectedProject = saved
-                                                isEditingContent = false
-                                                versions = ProjectApi.listVersions(project.rootProjectId)
-                                                versionMessage = if (isRussian) "Изменения сохранены как версия v${saved.versionNumber}. Файлы собираются..." else "Edits saved as version v${saved.versionNumber}. Rebuilding files..."
-                                            } catch (error: Exception) { versionMessage = error.message ?: if (isRussian) "Не удалось сохранить изменения." else "Could not save edits." }
-                                            finally { isSavingEdits = false }
-                                        }
-                                    },
-                                    enabled = editTitle.isNotBlank() && editSummary.isNotBlank() && editBody.isNotBlank() && !isSavingEdits,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))
-                                ) { Text(if (isSavingEdits) { if (isRussian) "Сохраняем..." else "Saving..." } else { if (isRussian) "Сохранить новую версию" else "Save new version" }, fontWeight = FontWeight.Bold) }
-                                Text(if (isRussian) "Отмена" else "Cancel", color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { isEditingContent = false }.padding(vertical = 5.dp))
+                            Text(if (isRussian) "Office-редактор" else "Office editor", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(if (isRussian) "Раздельное редактирование документа, слайдов, таблиц и листов. Сохранение создаёт новую версию; оригинал не изменяется." else "Edit document sections, slides, tables and workbook sheets separately. Saving creates a new version; the original stays unchanged.", color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+                            Button(onClick = { officeEditorOpen = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))) {
+                                Text(if (isRussian) "✎  Открыть Office-редактор" else "✎  Open Office editor", fontWeight = FontWeight.Bold)
                             }
                             if (versionMessage.isNotBlank()) Text(versionMessage, color = AccentBright, fontSize = 11.sp)
                         }
@@ -1129,6 +989,37 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
             }
         }
         // Office binary artifacts are parsed off the UI thread by the bounded OOXML reader.
+        if (officeEditorOpen && selectedProject?.contentJson != null) {
+            OfficeEditorDialog(
+                contentJson = selectedProject!!.contentJson!!,
+                isRussian = isRussian,
+                saving = isSavingEdits,
+                onSave = { editedJson ->
+                    scope.launch {
+                        isSavingEdits = true
+                        versionMessage = ""
+                        try {
+                            val source = selectedProject ?: return@launch
+                            val saved = ProjectApi.createEditedVersion(
+                                source.rootProjectId,
+                                "Office editor changes",
+                                source.formats,
+                                editedJson
+                            )
+                            selectedProject = saved
+                            versions = ProjectApi.listVersions(source.rootProjectId)
+                            officeEditorOpen = false
+                            versionMessage = if (isRussian) "Создана версия v${saved.versionNumber}. Файлы пересобираются." else "Version v${saved.versionNumber} created. Files are rebuilding."
+                        } catch (error: Exception) {
+                            versionMessage = error.message ?: if (isRussian) "Не удалось сохранить новую версию." else "Could not save the new version."
+                        } finally {
+                            isSavingEdits = false
+                        }
+                    }
+                },
+                onDismiss = { if (!isSavingEdits) officeEditorOpen = false }
+            )
+        }
         if (officePreviewOpen && officePreviewContent != null) {
             OfficePreviewDialog(
                 contentJson = officePreviewContent!!,
