@@ -142,6 +142,22 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
         font_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
         if font_path.exists():
             pdfmetrics.registerFont(TTFont("NexoraUnicode", str(font_path)))
+            bold_path = font_path.with_name("DejaVuSans-Bold.ttf")
+            italic_path = font_path.with_name("DejaVuSans-Oblique.ttf")
+            bold_italic_path = font_path.with_name("DejaVuSans-BoldOblique.ttf")
+            if bold_path.exists():
+                pdfmetrics.registerFont(TTFont("NexoraUnicode-Bold", str(bold_path)))
+            if italic_path.exists():
+                pdfmetrics.registerFont(TTFont("NexoraUnicode-Italic", str(italic_path)))
+            if bold_italic_path.exists():
+                pdfmetrics.registerFont(TTFont("NexoraUnicode-BoldItalic", str(bold_italic_path)))
+            pdfmetrics.registerFontFamily(
+                "NexoraUnicode",
+                normal="NexoraUnicode",
+                bold="NexoraUnicode-Bold" if bold_path.exists() else "NexoraUnicode",
+                italic="NexoraUnicode-Italic" if italic_path.exists() else "NexoraUnicode",
+                boldItalic="NexoraUnicode-BoldItalic" if bold_italic_path.exists() else "NexoraUnicode",
+            )
             styles = getSampleStyleSheet()
             for style_name in ("Normal", "BodyText", "Title", "Heading1", "Heading2", "Heading3"):
                 styles[style_name].fontName = "NexoraUnicode"
@@ -151,8 +167,27 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
         for section in data["sections"]:
             story.append(Paragraph(section["heading"], styles["Heading2"]))
             for paragraph in section["body"]:
-                story.append(Paragraph(paragraph.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), styles["BodyText"]))
+                safe_text = paragraph.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                if data["style"]["bold"]:
+                    safe_text = "<b>" + safe_text + "</b>"
+                if data["style"]["italic"]:
+                    safe_text = "<i>" + safe_text + "</i>"
+                story.append(Paragraph(safe_text, styles["BodyText"]))
                 story.append(Spacer(1, 6))
+        for table_data in data["tables"]:
+            story.append(Paragraph(table_data["name"], styles["Heading2"]))
+            matrix = ([table_data["headers"]] if table_data["headers"] else []) + table_data["rows"]
+            if matrix:
+                safe_matrix = [[Paragraph(str(cell).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), styles["BodyText"]) for cell in row] for row in matrix]
+                pdf_table = Table(safe_matrix, repeatRows=1 if table_data["headers"] else 0, hAlign="LEFT")
+                pdf_table.setStyle(TableStyle([
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#B8B8C5")),
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EAE7F0")) if table_data["headers"] else ("BACKGROUND", (0, 0), (-1, 0), colors.white),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ]))
+                story.extend([pdf_table, Spacer(1, 10)])
         SimpleDocTemplate(str(path), pagesize=A4).build(story)
         created.append(path)
 
