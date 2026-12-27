@@ -29,3 +29,28 @@
 - Trusted-proxy configuration before relying on forwarded client IP headers. The current API uses the direct connection address and intentionally does not trust arbitrary `X-Forwarded-For` values.
 - Per-account quotas, billing enforcement, abuse monitoring and operational alerting.
 - Integration tests against the deployed reverse-proxy and Redis topology.
+
+
+## Account and project ownership baseline
+
+- Accounts are stored in PostgreSQL with unique normalized email addresses.
+- Passwords are hashed with BCrypt (cost 12); plaintext passwords are never persisted.
+- Login and registration return random 256-bit opaque bearer tokens. Only SHA-256 token hashes are persisted in the sessions table.
+- Sessions expire after 30 days and can be revoked using the logout endpoint.
+- Registration and login have separate Redis-backed per-client rate limits.
+- Project creation requires a valid bearer session and persists the account owner ID with the Redis job metadata and queue payload.
+- Project status and artifact metadata are returned only when the authenticated account ID matches the stored project owner ID. Non-owned and unknown projects both return 404.
+
+## Remaining authentication and authorization work
+
+- Email verification and verified-account enforcement.
+- Password reset and account recovery with single-use, short-lived tokens.
+- Refresh-token rotation and device/session management.
+- Account export and deletion workflows.
+- Persistent project/job records in PostgreSQL and a migration framework.
+- Authorization for direct artifact download, including short-lived owner-bound download grants or an authenticated download proxy. Current S3 URLs are signed links and possession of a link grants access until expiry.
+- Per-account quotas, billing entitlements and abuse detection.
+- Android secure token storage and sign-in/register screens before the app uses authenticated project endpoints.
+- Production secret management, TLS, trusted proxy configuration, audit events and security monitoring.
+
+The current implementation is a development authentication baseline, not a production security certification.
