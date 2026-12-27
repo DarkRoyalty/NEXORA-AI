@@ -26,7 +26,6 @@
 ## Still required before public launch
 
 - User authentication and account/session lifecycle.
-- Object-level authorization so only a project owner can read its prompt, status and artifacts. UUID validation and rate limiting do not provide ownership protection.
 - Trusted-proxy configuration before relying on forwarded client IP headers. The current API uses the direct connection address and intentionally does not trust arbitrary `X-Forwarded-For` values.
 - Per-account quotas, billing enforcement, abuse monitoring and operational alerting.
 - Integration tests against the deployed reverse-proxy and Redis topology.
