@@ -40,7 +40,7 @@ Request example:
 }
 ```
 
-The current worker validates the queued request and moves it to `awaiting_provider`. This is intentional: an AI provider, generation pipeline, artifact storage and download flow are not yet connected. The application must not claim that files exist until those stages are implemented and verified.
+The worker validates queued requests and reports `awaiting_provider` until a server-side provider is configured. A provider-neutral OpenAI-compatible gateway adapter is now included; configure `AI_PROVIDER=openai_compatible`, `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` in the worker environment. The API key is consumed only by the worker and must never be embedded in the Android app. Even when configured, the job reports `awaiting_pipeline`: document generation, artifact storage and authorized downloads are not yet connected. The application must not claim that files exist until those stages are implemented and verified.
 
 ## Security
 
