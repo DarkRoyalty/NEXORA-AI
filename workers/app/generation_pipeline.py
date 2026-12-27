@@ -13,6 +13,8 @@ from docx import Document
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
 from reportlab.lib.pagesizes import A4
@@ -77,7 +79,23 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     "textColor": _safe_hex(raw_design.get("textColor"), "24202A"),
                     "titleSize": max(18, min(48, int(raw_design.get("titleSize", 28) or 28))),
                     "bodySize": max(12, min(32, int(raw_design.get("bodySize", 18) or 18))),
+                    "layout": raw_design.get("layout") if raw_design.get("layout") in ("title_content", "title_only", "section_header", "blank") else "title_content",
                 },
+                "charts": [
+                    {
+                        "type": chart.get("type") if chart.get("type") in ("bar", "line", "pie") else "bar",
+                        "title": str(chart.get("title") or "Chart")[:120],
+                        "categories": [str(value)[:80] for value in chart.get("categories", [])[:20]],
+                        "series": [
+                            {"name": str(series.get("name") or "Series")[:80],
+                             "values": [float(value) for value in series.get("values", [])[:20]]}
+                            for series in chart.get("series", [])[:6]
+                            if isinstance(series, dict) and isinstance(series.get("values"), list)
+                        ][:6],
+                    }
+                    for chart in (item.get("charts") if isinstance(item.get("charts"), list) else [])[:4]
+                    if isinstance(chart, dict) and isinstance(chart.get("categories"), list)
+                ],
             })
     normal_sheets = []
     for item in sheets:
@@ -159,27 +177,68 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
         title_slide = deck.slides.add_slide(deck.slide_layouts[0])
         title_slide.shapes.title.text = data["title"]
         title_slide.placeholders[1].text = data["summary"][:500]
+        chart_types = {
+            "bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
+            "line": XL_CHART_TYPE.LINE_MARKERS,
+            "pie": XL_CHART_TYPE.PIE,
+        }
         for item in data["slides"]:
-            slide = deck.slides.add_slide(deck.slide_layouts[1])
             design = item["design"]
+            layout_index = {
+                "title_content": 1,
+                "section_header": 2,
+                "title_only": 5,
+                "blank": 6,
+            }[design["layout"]]
+            slide = deck.slides.add_slide(deck.slide_layouts[layout_index])
             slide.background.fill.solid()
             slide.background.fill.fore_color.rgb = _rgb(design["background"])
             title_shape = slide.shapes.title
-            title_shape.text = item["title"]
-            for paragraph in title_shape.text_frame.paragraphs:
-                for run in paragraph.runs:
-                    run.font.size = Pt(design["titleSize"])
-                    run.font.bold = True
-                    run.font.color.rgb = _rgb(design["titleColor"])
-            frame = slide.placeholders[1].text_frame
-            frame.clear()
-            for index, bullet in enumerate(item["bullets"]):
-                paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
-                paragraph.text = bullet
-                paragraph.level = 0
-                for run in paragraph.runs:
-                    run.font.size = Pt(design["bodySize"])
-                    run.font.color.rgb = _rgb(design["textColor"])
+            if title_shape is not None:
+                title_shape.text = item["title"]
+                for paragraph in title_shape.text_frame.paragraphs:
+                    for run in paragraph.runs:
+                        run.font.size = Pt(design["titleSize"])
+                        run.font.bold = True
+                        run.font.color.rgb = _rgb(design["titleColor"])
+            if design["layout"] in ("title_content", "section_header") and len(item["bullets"]) > 0:
+                body_placeholder = next(
+                    (placeholder for placeholder in slide.placeholders if placeholder.placeholder_format.idx not in (0,)),
+                    None,
+                )
+                if body_placeholder is not None:
+                    frame = body_placeholder.text_frame
+                    frame.clear()
+                    for index, bullet in enumerate(item["bullets"]):
+                        paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+                        paragraph.text = bullet
+                        paragraph.level = 0
+                        for run in paragraph.runs:
+                            run.font.size = Pt(design["bodySize"])
+                            run.font.color.rgb = _rgb(design["textColor"])
+            for chart_index, chart in enumerate(item["charts"]):
+                categories = chart["categories"]
+                series = chart["series"]
+                if not categories or not series or any(len(entry["values"]) != len(categories) for entry in series):
+                    continue
+                chart_data = CategoryChartData()
+                chart_data.categories = categories
+                for entry in series:
+                    chart_data.add_series(entry["name"], entry["values"])
+                left = Inches(1.0)
+                top = Inches(1.65 + chart_index * 0.25)
+                width = Inches(8.0)
+                height = Inches(4.8)
+                shape = slide.shapes.add_chart(
+                    chart_types[chart["type"]], left, top, width, height, chart_data
+                )
+                chart_frame = shape.chart
+                chart_frame.has_title = True
+                chart_frame.chart_title.text_frame.text = chart["title"]
+                chart_frame.has_legend = chart["type"] != "pie" or len(series) > 1
+                if chart_frame.has_legend:
+                    chart_frame.legend.position = XL_LEGEND_POSITION.BOTTOM
+                    chart_frame.legend.include_in_layout = False
             if item["notes"]:
                 slide.notes_slide.notes_text_frame.text = item["notes"]
         deck.save(path)
