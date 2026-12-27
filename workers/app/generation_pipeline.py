@@ -437,9 +437,10 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
             [_replace_inline_citations(str(cell), normal_sources, citation_style) for cell in row]
             for row in table["rows"]
         ]
-    normal_sections = [section for section in normal_sections if section["heading"].strip().lower() not in ("verified references", "references", "проверенные источники", "источники")]
-    normal_slides = [slide for slide in normal_slides if not slide["title"].strip().lower().startswith(("references", "источники"))]
-    normal_sheets = [sheet for sheet in normal_sheets if sheet["name"].strip().lower() != "sources"]
+    if normal_sources:
+        normal_sections = [section for section in normal_sections if section["heading"].strip().lower() not in ("verified references", "references", "проверенные источники", "источники")]
+        normal_slides = [slide for slide in normal_slides if not slide["title"].strip().lower().startswith(("references", "источники"))]
+        normal_sheets = [sheet for sheet in normal_sheets if sheet["name"].strip().lower() != "sources"]
     return {"title": title, "summary": summary, "sections": normal_sections, "slides": normal_slides, "sheets": normal_sheets, "tables": normal_tables, "sources": normal_sources, "citationStyle": citation_style, "references": [_format_reference(source, citation_style, index) for index, source in enumerate(normal_sources, start=1)], "pageLayout": page_layout, "style": {"bold": bool(style.get("bold", False)), "italic": bool(style.get("italic", False)), "fontSize": max(9, min(18, int(style.get("fontSize", 11) or 11)))}}
 
 
