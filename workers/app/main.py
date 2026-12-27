@@ -90,7 +90,7 @@ Keep the response valid JSON and do not include markdown fences."""
 def _validate_edited_content(content: object) -> dict:
     if not isinstance(content, dict) or not isinstance(content.get("title"), str) or not isinstance(content.get("summary"), str):
         raise ValueError("Edited document content is invalid")
-    if len(json.dumps(content, ensure_ascii=False)) > 250000:
+    if len(json.dumps(content, ensure_ascii=False)) > 4_000_000:
         raise ValueError("Edited document content is too large")
     limits = {"sections": 100, "slides": 100, "sheets": 30, "tables": 50}
     for key, maximum in limits.items():
@@ -101,6 +101,31 @@ def _validate_edited_content(content: object) -> dict:
     def require_text(value: object, field: str, maximum: int) -> None:
         if not isinstance(value, str) or len(value) > maximum:
             raise ValueError(f"Edited document {field} is invalid")
+
+    image_count = 0
+
+    def validate_image_spec(value: object, field: str, maximum_width: float) -> None:
+        nonlocal image_count
+        if value is None:
+            return
+        if not isinstance(value, dict):
+            raise ValueError(f"Edited document {field} is invalid")
+        data = value.get("data", "")
+        if data == "":
+            return
+        if not isinstance(data, str) or len(data) > 520_000 or not re.fullmatch(r"data:image/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}", data):
+            raise ValueError(f"Edited document {field} data is invalid")
+        require_text(value.get("alt", ""), f"{field}.alt", 180)
+        width = value.get("width", 4.0)
+        if isinstance(width, bool) or not isinstance(width, (int, float)) or not 1.5 <= width <= maximum_width:
+            raise ValueError(f"Edited document {field} width is invalid")
+        if value.get("alignment", "center") not in ("left", "center", "right"):
+            raise ValueError(f"Edited document {field} alignment is invalid")
+        if "crop" in value and not isinstance(value["crop"], bool):
+            raise ValueError(f"Edited document {field} crop option is invalid")
+        image_count += 1
+        if image_count > 6:
+            raise ValueError("Edited document contains too many images")
 
     page_layout = content.get("pageLayout", {})
     if not isinstance(page_layout, dict):
@@ -131,6 +156,7 @@ def _validate_edited_content(content: object) -> dict:
         body_styles = section.get("bodyStyles", [])
         if not isinstance(body_styles, list) or len(body_styles) > len(body):
             raise ValueError("Edited document paragraph styles are invalid")
+        validate_image_spec(section.get("image"), f"sections[{index}].image", 6.0)
         for paragraph_style in body_styles:
             if not isinstance(paragraph_style, dict):
                 raise ValueError("Edited document paragraph style is invalid")
@@ -177,6 +203,7 @@ def _validate_edited_content(content: object) -> dict:
         charts = slide.get("charts", [])
         if not isinstance(charts, list) or len(charts) > 4:
             raise ValueError("Edited slide charts are invalid")
+        validate_image_spec(slide.get("image"), f"slides[{index}].image", 4.5)
         slide_table = slide.get("table", {})
         if not isinstance(slide_table, dict):
             raise ValueError("Edited slide table is invalid")
