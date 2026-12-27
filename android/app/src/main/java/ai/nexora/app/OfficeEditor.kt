@@ -782,7 +782,7 @@ fun OfficeEditorDialog(
                                                     fontSize = 9.sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f).clickableEditor { selectedCitationTarget = index to paragraphIndex }
+                                                    modifier = Modifier.weight(1f).background(if (selectedCitationTarget == (index to paragraphIndex)) EditorPanel else Color.Transparent, RoundedCornerShape(6.dp)).clickableEditor { selectedCitationTarget = index to paragraphIndex }
                                                 )
                                                 EditorAction(if (paragraphBold) "B" else "b") { updateParagraphStyle(index, paragraphIndex, "bold", !paragraphBold) }
                                                 EditorAction(if (paragraphItalic) "I" else "i") { updateParagraphStyle(index, paragraphIndex, "italic", !paragraphItalic) }
