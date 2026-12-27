@@ -955,11 +955,11 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                                                     val lines = blockText.lines()
                                                     if (lines.size >= 2) {
                                                         val headers = JSONArray()
-                                                        lines[1].split("\\t").forEach { headers.put(it) }
+                                                        lines[1].split('\t').forEach { headers.put(it) }
                                                         val rows = JSONArray()
                                                         lines.drop(2).filter { it.isNotBlank() }.forEach { line ->
                                                             val row = JSONArray()
-                                                            line.split("\\t").forEach { row.put(it) }
+                                                            line.split('\t').forEach { row.put(it) }
                                                             rows.put(row)
                                                         }
                                                         tables.put(JSONObject().put("name", lines[0].take(120)).put("headers", headers).put("rows", rows))
@@ -981,7 +981,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                                                     val rows = JSONArray()
                                                     lines.drop(1).filter { it.isNotBlank() }.forEach { line ->
                                                         val row = JSONArray()
-                                                        line.split("\\t").forEach { row.put(it) }
+                                                        line.split('\t').forEach { row.put(it) }
                                                         rows.put(row)
                                                     }
                                                     sheets.put(JSONObject().put("name", name).put("rows", rows))
