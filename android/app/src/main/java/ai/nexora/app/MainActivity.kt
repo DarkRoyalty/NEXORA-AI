@@ -355,7 +355,11 @@ private fun EmptyState(title: String, body: String, action: String, onClick: () 
 private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
     var prompt by rememberSaveable { mutableStateOf("") }
     var projectName by rememberSaveable { mutableStateOf("") }
-    var planPrepared by rememberSaveable { mutableStateOf(false) }
+    var requestStatus by rememberSaveable { mutableStateOf("") }
+    var jobId by rememberSaveable { mutableStateOf("") }
+    var jobStatus by rememberSaveable { mutableStateOf("") }
+    var isSubmitting by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val formats = remember { mutableStateListOf("DOCX") }
     val choices = listOf("DOCX", "PPTX", "XLSX", "PDF", "ZIP")
 
@@ -378,7 +382,7 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                 FieldLabel(if (isRussian) "НАЗВАНИЕ ПРОЕКТА" else "PROJECT NAME")
                 OutlinedTextField(
                     value = projectName,
-                    onValueChange = { projectName = it; planPrepared = false },
+                    onValueChange = { projectName = it; requestStatus = "" },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(if (isRussian) "Например, Маркетинговая стратегия" else "e.g. Marketing strategy", color = TextMuted) },
                     singleLine = true,
@@ -392,7 +396,7 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                 FieldLabel(if (isRussian) "ОПИШИТЕ ЗАДАЧУ" else "DESCRIBE YOUR TASK")
                 OutlinedTextField(
                     value = prompt,
-                    onValueChange = { prompt = it; planPrepared = false },
+                    onValueChange = { prompt = it; requestStatus = "" },
                     modifier = Modifier.fillMaxWidth().height(180.dp),
                     placeholder = {
                         Text(
@@ -420,7 +424,7 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                     choices.take(3).forEach { format ->
                         FormatOption(format, format in formats) {
                             if (format in formats) formats.remove(format) else formats.add(format)
-                            planPrepared = false
+                            requestStatus = ""
                         }
                     }
                 }
@@ -443,8 +447,8 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (isRussian) "✦  Что произойдёт дальше" else "✦  What happens next", color = AccentBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (isRussian) "NEXORA сформирует план, определит этапы работы и подготовит редактируемые файлы. Перед запуском можно будет проверить состав задачи."
-                        else "NEXORA will outline the work, define stages and prepare editable files. You will be able to review the scope before generation starts.",
+                        if (isRussian) "Задача будет отправлена в NEXORA API и поставлена в очередь. После подключения AI-провайдера очередь сможет запускать генерацию файлов."
+                        else "Your brief will be sent to the NEXORA API and queued. Once an AI provider is connected, the queue can start file generation.",
                         color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp
                     )
                 }
@@ -452,8 +456,27 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
         }
         item {
             Button(
-                onClick = { planPrepared = true },
-                enabled = prompt.isNotBlank() && formats.isNotEmpty(),
+                onClick = {
+                    scope.launch {
+                        isSubmitting = true
+                        requestStatus = ""
+                        try {
+                            val job = ProjectApi.createProject(
+                                projectName.ifBlank { if (isRussian) "Новый проект" else "New project" },
+                                prompt,
+                                formats.toList()
+                            )
+                            jobId = job.id
+                            jobStatus = job.status
+                            requestStatus = job.message
+                        } catch (error: Exception) {
+                            requestStatus = error.message ?: if (isRussian) "Не удалось связаться с сервером" else "Could not reach the server"
+                        } finally {
+                            isSubmitting = false
+                        }
+                    }
+                },
+                enabled = prompt.trim().length >= 10 && formats.isNotEmpty() && !isSubmitting,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(15.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -463,23 +486,55 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                     disabledContentColor = TextMuted
                 )
             ) {
-                Text(if (isRussian) "Сформировать план проекта  →" else "Prepare project plan  →", fontWeight = FontWeight.Bold)
+                Text(
+                    if (isSubmitting) {
+                        if (isRussian) "Отправка..." else "Submitting..."
+                    } else {
+                        if (isRussian) "Отправить задачу в NEXORA  →" else "Send task to NEXORA  →"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
-        if (planPrepared) {
+        if (requestStatus.isNotBlank()) {
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF202A25)),
+                    colors = CardDefaults.cardColors(containerColor = Panel),
                     shape = RoundedCornerShape(14.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF527A65))
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.45f))
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(if (isRussian) "Черновик задачи сохранён на экране" else "Task brief prepared locally", color = Color(0xFFBCE8CC), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text(
-                            if (isRussian) "Это пока демонстрация интерфейса: серверная генерация ещё не подключена. Выбраны форматы: ${formats.joinToString()}."
-                            else "This is currently a UI prototype: server-side generation is not connected yet. Selected formats: ${formats.joinToString()}.",
-                            color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp
+                            if (jobId.isNotBlank()) (if (isRussian) "Задача принята сервером" else "Request accepted by API")
+                            else (if (isRussian) "Ответ сервера" else "Server response"),
+                            color = AccentBright, fontWeight = FontWeight.Bold, fontSize = 13.sp
                         )
+                        Text(requestStatus, color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
+                        if (jobId.isNotBlank()) {
+                            Text(
+                                (if (isRussian) "Статус: " else "Status: ") + jobStatus,
+                                color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                (if (isRussian) "ID проекта: " else "Project ID: ") + jobId,
+                                color = TextMuted, fontSize = 10.sp
+                            )
+                            Text(
+                                if (isRussian) "Обновить статус" else "Refresh status",
+                                color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    scope.launch {
+                                        try {
+                                            val latest = ProjectApi.getProject(jobId)
+                                            jobStatus = latest.status
+                                            requestStatus = latest.message
+                                        } catch (error: Exception) {
+                                            requestStatus = error.message ?: "API request failed"
+                                        }
+                                    }
+                                }.padding(vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }
