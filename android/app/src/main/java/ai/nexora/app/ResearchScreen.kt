@@ -187,11 +187,11 @@ fun ResearchScreen(isRussian: Boolean) {
                         val bib = filtered.joinToString("\n\n") { source ->
                             val key = source.doi.substringAfterLast('/').replace(Regex("[^A-Za-z0-9]"), "").take(24).ifBlank { "source" }
                             val authors = source.authors.joinToString(" and ")
-                            "@article{$key,\n  author = {$authors},\n  title = {\${source.title}},\n  journal = {\${source.containerTitle}},\n  year = {\${source.year}},\n  doi = {\${source.doi}}\n}"
+                            "@article{$key,\n  author = {$authors},\n  title = {${source.title}},\n  journal = {${source.containerTitle}},\n  year = {${source.year}},\n  doi = {${source.doi}}\n}"
                         }
                         clipboard.setText(AnnotatedString(bib))
                         exportPreview = bib
-                        message = if (isRussian) "BibTeX скопирован (\${filtered.size})." else "BibTeX copied (\${filtered.size})."
+                        message = if (isRussian) "BibTeX скопирован (${filtered.size})." else "BibTeX copied (${filtered.size})."
                     }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchAccent, contentColor = Color(0xFF21152F))) { Text("BibTeX") }
                     Button(onClick = {
                         val filtered = saved.filter { source ->
@@ -202,15 +202,15 @@ fun ResearchScreen(isRussian: Boolean) {
                             buildString {
                                 append("TY  - JOUR\n")
                                 source.authors.forEach { append("AU  - $it\n") }
-                                append("TI  - \${source.title}\n")
-                                if (source.containerTitle.isNotBlank()) append("JO  - \${source.containerTitle}\n")
-                                if (source.year.isNotBlank()) append("PY  - \${source.year}\n")
-                                append("DO  - \${source.doi}\nUR  - \${source.url}\nER  -")
+                                append("TI  - ${source.title}\n")
+                                if (source.containerTitle.isNotBlank()) append("JO  - ${source.containerTitle}\n")
+                                if (source.year.isNotBlank()) append("PY  - ${source.year}\n")
+                                append("DO  - ${source.doi}\nUR  - ${source.url}\nER  -")
                             }
                         }
                         clipboard.setText(AnnotatedString(ris))
                         exportPreview = ris
-                        message = if (isRussian) "RIS скопирован (\${filtered.size})." else "RIS copied (\${filtered.size})."
+                        message = if (isRussian) "RIS скопирован (${filtered.size})." else "RIS copied (${filtered.size})."
                     }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) { Text("RIS") }
                 }
                 OutlinedTextField(
@@ -238,7 +238,7 @@ fun ResearchScreen(isRussian: Boolean) {
                                         imported++
                                     }
                                 }
-                                message = if (isRussian) "Проверено и добавлено: $imported из \${dois.size}. Остальные DOI не удалось подтвердить в Crossref." else "Verified and added: $imported of \${dois.size}. Remaining DOI records could not be confirmed by Crossref."
+                                message = if (isRussian) "Проверено и добавлено: $imported из ${dois.size}. Остальные DOI не удалось подтвердить в Crossref." else "Verified and added: $imported of ${dois.size}. Remaining DOI records could not be confirmed by Crossref."
                                 importText = ""
                                 isImporting = false
                             }
@@ -267,7 +267,7 @@ fun ResearchScreen(isRussian: Boolean) {
             items(saved.filter { source ->
                 val needle = libraryFilter.trim().lowercase()
                 needle.isBlank() || listOf(source.title, source.authors.joinToString(" "), source.year, source.containerTitle, source.publisher, source.collection, source.doi).any { it.lowercase().contains(needle) }
-            }, key = { "saved-\${it.doi}" }) { source ->
+            }, key = { "saved-${it.doi}" }) { source ->
                 ResearchSourceCard(
                     source = source,
                     isRussian = isRussian,
