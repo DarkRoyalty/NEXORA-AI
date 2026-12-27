@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+from datetime import datetime, timezone
 import hmac
 import tempfile
 from contextlib import asynccontextmanager, suppress
@@ -17,6 +18,41 @@ from app.generation_pipeline import generate_artifacts
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
 redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+
+def _set_job_state(job_id: str, status: str, message: str) -> None:
+    redis_client.hset(f"nexora:job:{job_id}", mapping={"status": status, "message": message})
+    event = {
+        "status": status,
+        "message": message,
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+    }
+    pipe = redis_client.pipeline()
+    pipe.lpush(f"nexora:job:{job_id}:history", json.dumps(event, ensure_ascii=False))
+    pipe.ltrim(f"nexora:job:{job_id}:history", 0, 49)
+    pipe.execute()
+
+
+def _build_preview(content: dict) -> dict:
+    sections = content.get("sections", []) if isinstance(content.get("sections", []), list) else []
+    slides = content.get("slides", []) if isinstance(content.get("slides", []), list) else []
+    return {
+        "title": str(content.get("title", ""))[:200],
+        "summary": str(content.get("summary", ""))[:2500],
+        "sections": [
+            {
+                "heading": str(section.get("heading", ""))[:200],
+                "body": [str(paragraph)[:1200] for paragraph in section.get("body", [])[:5]],
+            }
+            for section in sections[:8] if isinstance(section, dict) and isinstance(section.get("body", []), list)
+        ],
+        "slides": [
+            {
+                "title": str(slide.get("title", ""))[:200],
+                "bullets": [str(bullet)[:300] for bullet in slide.get("bullets", [])[:6]],
+            }
+            for slide in slides[:8] if isinstance(slide, dict) and isinstance(slide.get("bullets", []), list)
+        ],
+    }
 
 SYSTEM_PROMPT = """You are NEXORA AI, a professional office-document author.
 Return only a JSON object with keys: title (string), summary (string),
@@ -46,16 +82,10 @@ async def process_and_generate(raw_payload: str) -> None:
     payload = json.loads(raw_payload)
     job_id, status, message = process_project_message(raw_payload)
     if status == "awaiting_provider":
-        await asyncio.to_thread(
-            redis_client.hset, f"nexora:job:{job_id}",
-            mapping={"status": status, "message": message},
-        )
+        await asyncio.to_thread(_set_job_state, job_id, status, message)
         return
 
-    await asyncio.to_thread(
-        redis_client.hset, f"nexora:job:{job_id}",
-        mapping={"status": "generating_content", "message": "AI is preparing structured document content."},
-    )
+    await asyncio.to_thread(_set_job_state, job_id, "generating_content", "AI is preparing structured document content.")
     gateway = AIGateway()
     prompt = (
         f"Project name: {payload.get('name', 'NEXORA project')}\n"
@@ -64,10 +94,12 @@ async def process_and_generate(raw_payload: str) -> None:
     )
     content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
 
+    preview = _build_preview(content)
     await asyncio.to_thread(
         redis_client.hset, f"nexora:job:{job_id}",
-        mapping={"status": "creating_files", "message": "Creating editable office files."},
+        mapping={"preview": json.dumps(preview, ensure_ascii=False)},
     )
+    await asyncio.to_thread(_set_job_state, job_id, "creating_files", "Creating editable office files.")
     with tempfile.TemporaryDirectory(prefix=f"nexora-{job_id}-") as temp:
         output_dir = Path(temp)
         paths = await asyncio.to_thread(
@@ -84,11 +116,10 @@ async def process_and_generate(raw_payload: str) -> None:
     await asyncio.to_thread(
         redis_client.hset, f"nexora:job:{job_id}",
         mapping={
-            "status": "completed",
-            "message": "Documents generated and stored. Download links are issued on demand and expire after five minutes.",
             "artifacts": json.dumps(artifacts, ensure_ascii=False),
         },
     )
+    await asyncio.to_thread(_set_job_state, job_id, "completed", "Documents generated and stored. Download links are issued on demand and expire after five minutes.")
 
 
 async def queue_worker() -> None:
@@ -106,9 +137,7 @@ async def queue_worker() -> None:
                     job_id = payload.get("id")
                     if job_id:
                         await asyncio.to_thread(
-                            redis_client.hset,
-                            f"nexora:job:{job_id}",
-                            mapping={"status": "failed", "message": "Generation failed. Please retry or contact support."},
+                            _set_job_state, job_id, "failed", "Generation failed. Please retry or contact support."
                         )
                 except Exception:
                     pass
