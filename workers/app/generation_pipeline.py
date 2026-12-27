@@ -13,6 +13,8 @@ from openpyxl import Workbook
 from pptx import Presentation
 from pptx.util import Inches, Pt
 from reportlab.lib.pagesizes import A4
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
@@ -106,7 +108,14 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
 
     if "PDF" in formats:
         path = output_dir / f"{base}.pdf"
-        styles = getSampleStyleSheet()
+        font_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+        if font_path.exists():
+            pdfmetrics.registerFont(TTFont("NexoraUnicode", str(font_path)))
+            styles = getSampleStyleSheet()
+            for style_name in ("Normal", "BodyText", "Title", "Heading1", "Heading2", "Heading3"):
+                styles[style_name].fontName = "NexoraUnicode"
+        else:
+            styles = getSampleStyleSheet()
         story = [Paragraph(data["title"], styles["Title"]), Spacer(1, 12), Paragraph(data["summary"], styles["BodyText"]), Spacer(1, 12)]
         for section in data["sections"]:
             story.append(Paragraph(section["heading"], styles["Heading2"]))
