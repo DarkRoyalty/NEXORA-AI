@@ -1,6 +1,13 @@
 package ai.nexora.app
 
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -657,6 +664,9 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
     var errorMessage by remember { mutableStateOf("") }
     var detailError by remember { mutableStateOf("") }
     var downloadMessage by remember { mutableStateOf("") }
+    var previewFile by remember { mutableStateOf<java.io.File?>(null) }
+    var previewTitle by remember { mutableStateOf("") }
+    val context = LocalContext.current
     var versions by remember { mutableStateOf<List<ProjectVersionDto>>(emptyList()) }
     var revisionBrief by remember { mutableStateOf("") }
     var isCreatingVersion by remember { mutableStateOf(false) }
@@ -1045,8 +1055,10 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                             scope.launch {
                                 downloadMessage = if (isRussian) "Получаем защищённую ссылку..." else "Requesting a protected download link..."
                                 try {
-                                    val url = ProjectApi.getArtifactDownloadUrl(project.id, index)
-                                    uriHandler.openUri(url)
+                                    val file = ProjectApi.downloadArtifact(project.id, index, context.cacheDir)
+                                    previewFile?.delete()
+                                    previewFile = file
+                                    previewTitle = artifact.name
                                     downloadMessage = ""
                                 } catch (error: Exception) {
                                     downloadMessage = error.message ?: if (isRussian) "Не удалось получить файл." else "Could not retrieve the file."
@@ -1077,6 +1089,12 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
             item {
                 Text(if (isRussian) "Обновить проект" else "Refresh project", color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { openProject(project) }.padding(vertical = 8.dp))
             }
+        }
+        if (previewFile != null) {
+            PdfPreviewDialog(file = previewFile!!, title = previewTitle, isRussian = isRussian, onDismiss = {
+                previewFile?.delete()
+                previewFile = null
+            })
         }
     } else {
         LazyColumn(
@@ -1359,5 +1377,60 @@ private fun ProfileScreen(
             )
         }
         Text(if (isRussian) "Версия 1.0.0 · Ранний прототип" else "Version 1.0.0 · Early prototype", color = TextMuted, fontSize = 11.sp)
+    }
+}
+
+
+@Composable
+private fun PdfPreviewDialog(file: java.io.File, title: String, isRussian: Boolean, onDismiss: () -> Unit) {
+    var pageIndex by remember(file) { mutableStateOf(0) }
+    var pageCount by remember(file) { mutableStateOf(0) }
+    var rendered by remember(file, pageIndex) { mutableStateOf<Bitmap?>(null) }
+    var renderError by remember(file) { mutableStateOf("") }
+    androidx.compose.runtime.DisposableEffect(file, pageIndex) {
+        var descriptor: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        var page: PdfRenderer.Page? = null
+        try {
+            descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(descriptor)
+            pageCount = renderer.pageCount
+            if (pageCount > 0) {
+                page = renderer.openPage(pageIndex.coerceIn(0, pageCount - 1))
+                val width = 1400
+                val height = (width.toFloat() * page!!.height / page!!.width).toInt().coerceAtLeast(1)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                page!!.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                rendered = bitmap
+                renderError = ""
+            }
+        } catch (error: Exception) {
+            renderError = error.message ?: "pdf_preview_failed"
+        }
+        onDispose { page?.close(); renderer?.close(); descriptor?.close() }
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(modifier = Modifier.fillMaxWidth().height(650.dp), color = Panel, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (isRussian) "Закрыть" else "Close", color = AccentBright, modifier = Modifier.clickable { onDismiss() }.padding(8.dp), fontSize = 12.sp)
+                }
+                if (renderError.isNotBlank()) {
+                    Text(if (isRussian) "Не удалось открыть PDF: $renderError" else "Could not open PDF: $renderError", color = Color(0xFFFF9BBA), fontSize = 12.sp)
+                } else if (rendered != null) {
+                    Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF282431), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                        Image(bitmap = rendered!!.asImageBitmap(), contentDescription = title, modifier = Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (isRussian) "Страница ${pageIndex + 1} из $pageCount" else "Page ${pageIndex + 1} of $pageCount", color = TextMuted, fontSize = 11.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isRussian) "Назад" else "Previous", color = if (pageIndex > 0) AccentBright else TextMuted, modifier = Modifier.clickable { if (pageIndex > 0) pageIndex-- }.padding(8.dp), fontSize = 11.sp)
+                            Text(if (isRussian) "Далее" else "Next", color = if (pageIndex + 1 < pageCount) AccentBright else TextMuted, modifier = Modifier.clickable { if (pageIndex + 1 < pageCount) pageIndex++ }.padding(8.dp), fontSize = 11.sp)
+                        }
+                    }
+                } else Text(if (isRussian) "Подготавливаем страницу..." else "Rendering page...", color = TextMuted)
+            }
+        }
     }
 }
