@@ -157,6 +157,23 @@ def _validate_edited_content(content: object) -> dict:
         if not isinstance(body_styles, list) or len(body_styles) > len(body):
             raise ValueError("Edited document paragraph styles are invalid")
         validate_image_spec(section.get("image"), f"sections[{index}].image", 6.0)
+        body_runs = section.get("bodyRuns", [])
+        if not isinstance(body_runs, list) or len(body_runs) > len(body):
+            raise ValueError("Edited document rich text paragraphs are invalid")
+        for paragraph_runs in body_runs:
+            if not isinstance(paragraph_runs, list) or len(paragraph_runs) > 50:
+                raise ValueError("Edited document rich text fragments are invalid")
+            for run in paragraph_runs:
+                if not isinstance(run, dict):
+                    raise ValueError("Edited document rich text fragment is invalid")
+                require_text(run.get("text", ""), "paragraph fragment text", 20000)
+                for flag in ("bold", "italic", "underline"):
+                    if flag in run and not isinstance(run[flag], bool):
+                        raise ValueError(f"Edited document rich text {flag} is invalid")
+                if "fontSize" in run and (isinstance(run["fontSize"], bool) or not isinstance(run["fontSize"], int) or not 8 <= run["fontSize"] <= 48):
+                    raise ValueError("Edited document rich text font size is invalid")
+                if "textColor" in run and (not isinstance(run["textColor"], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", run["textColor"])):
+                    raise ValueError("Edited document rich text color is invalid")
         for paragraph_style in body_styles:
             if not isinstance(paragraph_style, dict):
                 raise ValueError("Edited document paragraph style is invalid")
