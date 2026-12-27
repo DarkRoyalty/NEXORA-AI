@@ -425,7 +425,7 @@ fun main() {
             }
             get("/v1/projects/{id}") {
                 val token = call.bearerToken()
-                val user = token?.let { runCatching { authRepository.authenticate(it) }.getOrNull() }
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
                 if (user == null) {
                     call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
                     return@get
