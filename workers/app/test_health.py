@@ -155,3 +155,55 @@ def test_user_edited_content_rejects_invalid_structure():
     }
     with pytest.raises(ValueError):
         worker_main.process_project_message(json.dumps(payload))
+
+
+
+def test_office_editor_accepts_structured_tables_slides_and_workbook_cells():
+    payload = {
+        "id": "office-structured-edit",
+        "description": "Edit all Office content areas",
+        "formats": ["DOCX", "PPTX", "XLSX"],
+        "editedContent": {
+            "title": "Updated Office project",
+            "summary": "Updated summary",
+            "sections": [{"heading": "Overview", "body": ["Paragraph one", "Paragraph two"]}],
+            "slides": [{"title": "Roadmap", "bullets": ["Phase one"], "notes": "Presenter notes stay attached"}],
+            "tables": [{"name": "Targets", "headers": ["Metric", "Value"], "rows": [["Growth", "12%"]]}],
+            "sheets": [{"name": "Budget", "rows": [["Item", "Amount"], ["Rent", "1200"], ["Total", "=SUM(B2:B2)"]]}],
+            "style": {"bold": True, "italic": False, "fontSize": 12},
+        },
+    }
+    job_id, status, message = worker_main.process_project_message(json.dumps(payload))
+    assert job_id == "office-structured-edit"
+    assert status == "ready_to_generate"
+    assert "validated" in message
+
+
+def test_office_editor_rejects_workbook_rows_outside_supported_grid():
+    payload = {
+        "id": "office-grid-limit",
+        "description": "Reject an oversized workbook row",
+        "formats": ["XLSX"],
+        "editedContent": {
+            "title": "Workbook",
+            "summary": "Test",
+            "sheets": [{"name": "Data", "rows": [["x"] * 61]}],
+        },
+    }
+    with pytest.raises(ValueError, match="workbook row"):
+        worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_rejects_malformed_slide_notes_and_cells():
+    payload = {
+        "id": "office-malformed",
+        "description": "Reject malformed content",
+        "formats": ["PPTX"],
+        "editedContent": {
+            "title": "Presentation",
+            "summary": "Test",
+            "slides": [{"title": "Slide", "bullets": ["Point"], "notes": 123}],
+        },
+    }
+    with pytest.raises(ValueError, match="notes"):
+        worker_main.process_project_message(json.dumps(payload))
