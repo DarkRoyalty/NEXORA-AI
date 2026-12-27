@@ -281,7 +281,7 @@ fun OfficeEditorDialog(
                 .put("valueColumns", JSONArray().put("B"))
                 .put("headerRow", 1)
                 .put("firstDataRow", 2)
-                .put("lastDataRow", 10))
+                .put("lastDataRow", maxOf(2, (sheet.optJSONArray("rows") ?: JSONArray()).length())))
             sheet.put("charts", charts)
         }
     }
