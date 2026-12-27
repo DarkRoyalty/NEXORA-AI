@@ -490,9 +490,9 @@ fun OfficeEditorDialog(
                                             updateObjectArray("slides", index) { it.put("table", JSONObject().put("headers", JSONArray().put("Показатель").put("Значение")).put("rows", JSONArray().put(JSONArray().put("Пример").put("100")))) }
                                         }
                                     } else {
-                                        EditorField(if (isRussian) "Заголовки через Tab (до 8)" else "Headers separated by Tab (up to 8)", (0 until slideTableHeaders.length()).joinToString("\\t") { slideTableHeaders.optString(it) }, { value ->
+                                        EditorField(if (isRussian) "Заголовки через Tab (до 8)" else "Headers separated by Tab (up to 8)", (0 until slideTableHeaders.length()).joinToString("\t") { slideTableHeaders.optString(it) }, { value ->
                                             val headers = JSONArray()
-                                            value.split('\\t').take(8).forEach { headers.put(it) }
+                                            value.split('\t').take(8).forEach { headers.put(it) }
                                             updateObjectArray("slides", index) { slide ->
                                                 val table = slide.optJSONObject("table") ?: JSONObject()
                                                 table.put("headers", headers)
@@ -500,14 +500,14 @@ fun OfficeEditorDialog(
                                             }
                                         }, height = 58)
                                         val slideTableRows = slideTable.optJSONArray("rows") ?: JSONArray()
-                                        EditorField(if (isRussian) "Строки таблицы — строка на запись, Tab между ячейками" else "Table rows — one record per line, Tab between cells", (0 until slideTableRows.length()).joinToString("\\n") { rowIndex ->
+                                        EditorField(if (isRussian) "Строки таблицы — строка на запись, Tab между ячейками" else "Table rows — one record per line, Tab between cells", (0 until slideTableRows.length()).joinToString("\n") { rowIndex ->
                                             val row = slideTableRows.optJSONArray(rowIndex) ?: JSONArray()
-                                            (0 until row.length()).joinToString("\\t") { row.optString(it) }
+                                            (0 until row.length()).joinToString("\t") { row.optString(it) }
                                         }, { value ->
                                             val rows = JSONArray()
                                             value.lines().filter { it.isNotBlank() }.take(20).forEach { line ->
                                                 val row = JSONArray()
-                                                line.split('\\t').take(8).forEach { row.put(it) }
+                                                line.split('\t').take(8).forEach { row.put(it) }
                                                 rows.put(row)
                                             }
                                             updateObjectArray("slides", index) { slide ->
