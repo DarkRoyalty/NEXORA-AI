@@ -52,7 +52,7 @@ object ResearchApi {
 
     suspend fun deleteSources(dois: List<String>): JSONObject = withContext(Dispatchers.IO) {
         val payload = JSONObject().put("dois", JSONArray(dois))
-        JSONObject(ProjectApi.requestResearch("/v1/research/sources", "DELETE", payload.toString()))
+        JSONObject(ProjectApi.requestResearch("/v1/research/sources/delete", "POST", payload.toString()))
     }
 
     private fun parseSources(array: JSONArray): List<ResearchSourceDto> =
