@@ -19,7 +19,8 @@
 - Rate-limit counter increment and expiry are executed atomically in Redis.
 - Rate-limit keys contain a SHA-256 fingerprint rather than a raw client address.
 - The API returns HTTP 429 with `Retry-After: 60` when a limit is exceeded and fails closed with HTTP 503 if Redis rate limiting is unavailable.
-- Project status routes accept only canonical UUID identifiers.
+- Project status and artifact download routes accept only canonical UUID identifiers.
+- Artifact download URL requests are limited to 30/minute.
 - Project creation limits the number of requested output formats to the supported format set.
 
 ## Still required before public launch
@@ -39,7 +40,10 @@
 - Sessions expire after 30 days and can be revoked using the logout endpoint.
 - Registration and login have separate Redis-backed per-client rate limits.
 - Project creation requires a valid bearer session and persists the account owner ID with the Redis job metadata and queue payload.
-- Project status and artifact metadata are returned only when the authenticated account ID matches the stored project owner ID. Non-owned and unknown projects both return 404.
+- Project list, detail and artifact URL routes verify the authenticated account against the stored project owner ID. Non-owned and unknown projects both return 404.
+- Project responses expose artifact names only, not S3 object keys or pre-generated signed URLs.
+- Artifact URLs are minted on demand by the worker after the API authorizes the project owner. They expire after five minutes. The resulting URL remains a bearer link during that period.
+- The worker signing endpoint requires a shared internal API token and validates the project artifact key shape.
 - Android stores the opaque session token encrypted with AES-GCM using a key held by Android Keystore; the app now provides bilingual registration, login and logout screens.
 
 ## Remaining authentication and authorization work
@@ -49,7 +53,7 @@
 - Refresh-token rotation and device/session management.
 - Account export and deletion workflows.
 - Persistent project/job records in PostgreSQL and a migration framework.
-- Authorization for direct artifact download, including short-lived owner-bound download grants or an authenticated download proxy. Current S3 URLs are signed links and possession of a link grants access until expiry.
+- Replace the five-minute bearer URL with a fully authenticated streaming download proxy or single-use owner-bound grant if stronger link non-transferability is required.
 - Per-account quotas, billing entitlements and abuse detection.
 - Server-side integration tests for registration/login/session revocation and owner-isolation, plus production monitoring.
 - Production secret management, TLS, trusted proxy configuration, audit events and security monitoring.
