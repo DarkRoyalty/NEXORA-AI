@@ -468,3 +468,50 @@ def test_office_editor_rejects_invalid_page_and_table_layout_options():
         }
         with pytest.raises(ValueError, match=message):
             worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_validates_powerpoint_slide_table():
+    valid = {
+        "id": "pptx-table-valid",
+        "description": "Create editable slide table",
+        "formats": ["PPTX"],
+        "editedContent": {
+            "title": "Presentation",
+            "summary": "Test",
+            "slides": [{
+                "title": "Status",
+                "bullets": [],
+                "table": {
+                    "headers": ["Area", "Status"],
+                    "rows": [["Mobile", "Ready"]],
+                    "headerFill": "4A2870",
+                    "headerTextColor": "FFFFFF",
+                    "bandFill": "F3EFF8",
+                    "borderColor": "D8D0E2",
+                    "bandedRows": True,
+                },
+            }],
+        },
+    }
+    assert worker_main.process_project_message(json.dumps(valid))[1] == "ready_to_generate"
+
+    invalid_cases = [
+        ({"headers": [], "rows": [["Mobile"]]}, "rows require headers"),
+        ({"headers": ["A"] * 9, "rows": []}, "dimensions"),
+        ({"headers": ["A"], "rows": [["x"] * 9]}, "table row"),
+        ({"headers": ["A"], "rows": [], "headerFill": "GGGGGG"}, "headerFill"),
+        ({"headers": ["A"], "rows": [], "bandedRows": "yes"}, "banded rows"),
+    ]
+    for table, message in invalid_cases:
+        payload = {
+            "id": "pptx-table-invalid",
+            "description": "Reject invalid PowerPoint table",
+            "formats": ["PPTX"],
+            "editedContent": {
+                "title": "Presentation",
+                "summary": "Test",
+                "slides": [{"title": "Slide", "bullets": [], "table": table}],
+            },
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
