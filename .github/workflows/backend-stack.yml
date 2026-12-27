@@ -67,14 +67,14 @@ jobs:
             -H "Content-Type: application/json" \
             -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
             http://localhost:8080/v1/auth/register)
-          test "$register_code" = "201"
+          echo "register HTTP=$register_code"; test "$register_code" = "201"
           python -c "import json; d=json.load(open('/tmp/register.json')); assert len(d['accessToken']) == 43 and d['email'] == '$TEST_EMAIL'"
 
           login_code=$(curl -sS -o /tmp/login.json -w "%{http_code}" \
             -H "Content-Type: application/json" \
             -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
             http://localhost:8080/v1/auth/login)
-          test "$login_code" = "200"
+          echo "login HTTP=$login_code"; test "$login_code" = "200"
           token=$(python -c "import json; print(json.load(open('/tmp/login.json'))['accessToken'])")
           user_id=$(python -c "import json; print(json.load(open('/tmp/login.json'))['userId'])")
 
@@ -86,7 +86,7 @@ jobs:
             -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"doi":"10.1234/ci-fixture","collection":"AI Education"}' \
             http://localhost:8080/v1/research/sources/collection)
-          test "$collection_code" = "200"
+          echo "collection HTTP=$collection_code body=$(cat /tmp/collection.json)"; test "$collection_code" = "200"
           library_json=$(curl -fsS -H "Authorization: Bearer $token" http://localhost:8080/v1/research/sources)
           echo "$library_json" | python -c "import json,sys; items=json.load(sys.stdin); item=next(x for x in items if x['doi']=='10.1234/ci-fixture'); assert item['collection']=='AI Education'"
 
@@ -94,14 +94,14 @@ jobs:
             -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"dois":["10.1234/ci-fixture"],"collection":"AI Research"}' \
             http://localhost:8080/v1/research/sources/collections)
-          test "$bulk_code" = "200"
+          echo "bulk HTTP=$bulk_code body=$(cat /tmp/bulk.json)"; test "$bulk_code" = "200"
           python -c "import json; d=json.load(open('/tmp/bulk.json')); assert d['updated']==1 and d['missing']==0"
 
           merge_code=$(curl -sS -o /tmp/merge.json -w "%{http_code}" \
             -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"fromCollections":["AI Research"],"toCollection":"Research Archive"}' \
             http://localhost:8080/v1/research/collections/merge)
-          test "$merge_code" = "200"
+          echo "merge HTTP=$merge_code body=$(cat /tmp/merge.json)"; test "$merge_code" = "200"
           python -c "import json; d=json.load(open('/tmp/merge.json')); assert d['moved']==1"
 
           merged_library=$(curl -fsS -H "Authorization: Bearer $token" http://localhost:8080/v1/research/sources)
@@ -111,7 +111,7 @@ jobs:
             -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"dois":["10.1234/ci-fixture"]}' \
             http://localhost:8080/v1/research/sources/delete)
-          test "$delete_code" = "200"
+          echo "delete HTTP=$delete_code body=$(cat /tmp/delete.json)"; test "$delete_code" = "200"
           python -c "import json; d=json.load(open('/tmp/delete.json')); assert d['deleted']==1"
           remaining_library=$(curl -fsS -H "Authorization: Bearer $token" http://localhost:8080/v1/research/sources)
           echo "$remaining_library" | python -c "import json,sys; items=json.load(sys.stdin); assert all(x['doi']!='10.1234/ci-fixture' for x in items)"
@@ -126,12 +126,12 @@ jobs:
             -H "Content-Type: application/json" \
             -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
             http://localhost:8080/v1/auth/register)
-          test "$duplicate_code" = "409"
+          echo "duplicate HTTP=$duplicate_code body=$(cat /tmp/duplicate.json)"; test "$duplicate_code" = "409"
 
           logout_code=$(curl -sS -o /dev/null -w "%{http_code}" \
             -X POST -H "Authorization: Bearer $token" \
             http://localhost:8080/v1/auth/logout)
-          test "$logout_code" = "204"
+          echo "logout HTTP=$logout_code"; test "$logout_code" = "204"
       - name: Stop services
         if: always()
         run: docker compose down -v
