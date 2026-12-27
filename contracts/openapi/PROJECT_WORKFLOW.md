@@ -77,6 +77,20 @@ Returns the latest 50 projects owned by the authenticated account, newest first.
 
 Returns the latest project details, including the brief, status, formats, artifact names, a bounded text preview and the latest 50 generation-state events, only when the authenticated account owns it. An unknown project and a project belonging to another account both return HTTP 404. Invalid UUIDs return HTTP 400.
 
+### POST /projects/{id}/versions
+
+Creates a new immutable version of an existing project. Request JSON contains `description` (10–12,000 characters) and `formats` (one or more supported output formats). The project name and owner are inherited from the project. The response is HTTP 202 with a new version job ID, `rootProjectId`, `versionNumber` and `sourceVersionId`. The previous version is not overwritten. New versions are limited to five creation requests per minute per client address.
+
+### GET /projects/{id}/versions
+
+Returns up to the latest 100 versions, newest first. Each item includes its immutable version ID, version number, status, message, timestamp and whether it is the active version.
+
+### POST /projects/{id}/versions/{versionId}/activate
+
+Makes an existing completed version active without rewriting its files or content. The version must belong to the authenticated owner and the specified root project. Non-owned, missing, or incomplete versions return HTTP 404.
+
+The active version pointer advances automatically only after a generation completes successfully. A compare-and-set Lua operation prevents a slower older generation from replacing a newer completed version. Restoring an older completed version explicitly updates both the active ID and version number.
+
 ### GET /projects/{id}/artifacts/{index}/download-url
 
 Checks the authenticated account and project ownership before asking the internal worker to mint a five-minute S3-compatible signed URL for the selected artifact. The response is `{"downloadUrl":"https://...","expiresIn":300}`. Stored object keys and pre-generated URLs are not exposed in project responses. The returned URL is still a bearer link while valid and should not be shared.
@@ -89,6 +103,7 @@ Current development limits per direct client connection address:
 - Registration: 5 requests/minute.
 - Login: 10 requests/minute.
 - Project creation: 10 requests/minute.
+- New version creation: 5 requests/minute.
 - Project list and status reads: 120 requests/minute.
 - Artifact URL requests: 30 requests/minute.
 
@@ -96,4 +111,4 @@ Exceeding a limit returns HTTP 429 and `Retry-After: 60`. If Redis is unavailabl
 
 ## Operational and security notes
 
-PostgreSQL stores account and session records. Redis stores project job metadata and the worker queue. The API does not expose provider keys to Android. The current authentication implementation is a development baseline. Email verification, password reset, refresh-token rotation, durable project records, account quotas and billing remain future work. Owner-authorized short-lived download URL issuance is implemented; the signed URL itself remains a bearer link for five minutes.
+PostgreSQL stores account and session records. Redis stores project job metadata, owner-scoped project indexes, immutable version indexes, the active version pointer and the worker queue. The API does not expose provider keys to Android. The current authentication implementation is a development baseline. Email verification, password reset, refresh-token rotation, durable project records, account quotas and billing remain future work. Owner-authorized short-lived download URL issuance is implemented; the signed URL itself remains a bearer link for five minutes.
