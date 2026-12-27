@@ -1,8 +1,25 @@
 import asyncio
+import json
 
+import httpx
 import pytest
 
-from app.ai_gateway import AISettings, AIGateway, ProviderNotConfigured, provider_status
+from app.ai_gateway import (
+    AISettings,
+    AIGateway,
+    ProviderNotConfigured,
+    ProviderResponseError,
+    provider_status,
+)
+
+
+def configured_settings() -> AISettings:
+    return AISettings(
+        provider="openai_compatible",
+        base_url="https://provider.example/v1",
+        model="test-model",
+        api_key="test-secret",
+    )
 
 
 def test_provider_is_disabled_by_default():
@@ -33,3 +50,61 @@ def test_gateway_does_not_fake_generation_when_unconfigured():
 
     with pytest.raises(ProviderNotConfigured):
         asyncio.run(call_gateway())
+
+
+def test_generate_json_sends_expected_request_and_parses_object():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["authorization"] = request.headers.get("Authorization")
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": json.dumps({"title": "Quarterly plan"})}}
+                ]
+            },
+        )
+
+    gateway = AIGateway(
+        configured_settings(),
+        transport=httpx.MockTransport(handler),
+    )
+    result = asyncio.run(
+        gateway.generate_json(system="Return JSON.", prompt="Create a plan.")
+    )
+
+    assert result == {"title": "Quarterly plan"}
+    assert seen["url"] == "https://provider.example/v1/chat/completions"
+    assert seen["authorization"] == "Bearer test-secret"
+    assert seen["body"]["model"] == "test-model"
+    assert seen["body"]["response_format"] == {"type": "json_object"}
+
+
+def test_generate_json_rejects_invalid_provider_content():
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "not valid json"}}]},
+        )
+
+    gateway = AIGateway(
+        configured_settings(),
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(ProviderResponseError):
+        asyncio.run(gateway.generate_json(system="Return JSON.", prompt="Create a plan."))
+
+
+def test_provider_health_does_not_expose_api_key():
+    status = provider_status(configured_settings())
+
+    assert status == {
+        "provider": "openai_compatible",
+        "configured": True,
+        "status": "ready",
+    }
+    assert "test-secret" not in json.dumps(status)
