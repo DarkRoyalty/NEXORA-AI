@@ -95,6 +95,8 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     "numberFormat": str(raw_cell_style.get("numberFormat") or "General")[:64],
                     "fillColor": _safe_hex(raw_cell_style.get("fillColor"), "FFFFFF"),
                     "fontColor": _safe_hex(raw_cell_style.get("fontColor"), "24202A"),
+                    "alignment": raw_cell_style.get("alignment") if raw_cell_style.get("alignment") in ("left", "center", "right") else "left",
+                    "dataType": raw_cell_style.get("dataType") if raw_cell_style.get("dataType") in ("auto", "text", "number", "date", "formula") else "auto",
                 })
             normal_sheets.append({
                 "name": str(item.get("name") or "Data")[:31],
@@ -191,6 +193,31 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
             sheet = book.create_sheet(title=item["name"] or "Data")
             for row in item["rows"]:
                 sheet.append(row)
+            for cell_style in item["cellStyles"]:
+                try:
+                    cell = sheet[cell_style["cell"]]
+                    raw_value = cell.value
+                    data_type = cell_style["dataType"]
+                    if data_type == "text":
+                        cell.value = "" if raw_value is None else str(raw_value)
+                        cell.number_format = "@"
+                    elif data_type == "number":
+                        try:
+                            cell.value = float(raw_value) if "." in str(raw_value) else int(raw_value)
+                        except (TypeError, ValueError):
+                            cell.value = raw_value
+                    elif data_type == "formula":
+                        formula = str(raw_value or "")
+                        cell.value = formula if formula.startswith("=") else f"={formula}" if formula else None
+                    elif data_type == "date":
+                        from datetime import datetime
+                        try:
+                            cell.value = datetime.fromisoformat(str(raw_value)).date()
+                            cell.number_format = "yyyy-mm-dd"
+                        except (TypeError, ValueError):
+                            pass
+                except (KeyError, ValueError, TypeError):
+                    continue
             if sheet.max_row >= 1 and sheet.max_column >= 1:
                 sheet.freeze_panes = "A2"
                 sheet.auto_filter.ref = sheet.dimensions
@@ -211,7 +238,9 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                         color=cell_style["fontColor"],
                     )
                     cell.fill = PatternFill(fill_type="solid", fgColor=cell_style["fillColor"])
-                    cell.number_format = cell_style["numberFormat"]
+                    if cell_style["numberFormat"] != "General":
+                        cell.number_format = cell_style["numberFormat"]
+                    cell.alignment = cell.alignment.copy(horizontal=cell_style["alignment"])
                 except (KeyError, ValueError, TypeError):
                     continue
         book.save(path)
