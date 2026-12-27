@@ -40,6 +40,7 @@
 - Registration and login have separate Redis-backed per-client rate limits.
 - Project creation requires a valid bearer session and persists the account owner ID with the Redis job metadata and queue payload.
 - Project status and artifact metadata are returned only when the authenticated account ID matches the stored project owner ID. Non-owned and unknown projects both return 404.
+- Android stores the opaque session token encrypted with AES-GCM using a key held by Android Keystore; the app now provides bilingual registration, login and logout screens.
 
 ## Remaining authentication and authorization work
 
@@ -50,7 +51,7 @@
 - Persistent project/job records in PostgreSQL and a migration framework.
 - Authorization for direct artifact download, including short-lived owner-bound download grants or an authenticated download proxy. Current S3 URLs are signed links and possession of a link grants access until expiry.
 - Per-account quotas, billing entitlements and abuse detection.
-- Android secure token storage and sign-in/register screens before the app uses authenticated project endpoints.
+- Server-side integration tests for registration/login/session revocation and owner-isolation, plus production monitoring.
 - Production secret management, TLS, trusted proxy configuration, audit events and security monitoring.
 
 The current implementation is a development authentication baseline, not a production security certification.
