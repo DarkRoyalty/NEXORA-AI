@@ -704,6 +704,25 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                     }
                 }
             }
+            project.preview?.let { preview ->
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.45f))) {
+                        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text(if (isRussian) "Предпросмотр материала" else "Content preview", color = AccentBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            if (preview.title.isNotBlank()) Text(preview.title, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            if (preview.summary.isNotBlank()) Text(preview.summary, color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
+                            preview.sections.forEach { section ->
+                                if (section.heading.isNotBlank()) Text(section.heading, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                section.body.forEach { paragraph -> Text(paragraph, color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp) }
+                            }
+                            preview.slides.forEach { slide ->
+                                if (slide.title.isNotBlank()) Text(slide.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                slide.bullets.forEach { bullet -> Text("•  $bullet", color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp) }
+                            }
+                        }
+                    }
+                }
+            }
             item { Text(if (isRussian) "Готовые файлы" else "Generated files", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
             if (project.artifacts.isEmpty()) {
                 item { Text(if (isRussian) "Файлы появятся здесь после завершения генерации." else "Files will appear here when generation is complete.", color = TextMuted, fontSize = 12.sp) }
@@ -726,6 +745,19 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                             Text("↓", color = AccentBright, fontSize = 20.sp)
                             Text(artifact.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             Text(if (isRussian) "Скачать" else "Download", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            if (project.history.isNotEmpty()) {
+                item { Text(if (isRussian) "История генерации" else "Generation history", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                items(project.history.size) { index ->
+                    val event = project.history[index]
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(13.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(event.status, color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(event.message, color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp)
+                            if (event.createdAt.isNotBlank()) Text(event.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 9.sp)
                         }
                     }
                 }
