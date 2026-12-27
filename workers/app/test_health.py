@@ -169,7 +169,7 @@ def test_office_editor_accepts_structured_tables_slides_and_workbook_cells():
             "sections": [{"heading": "Overview", "body": ["Paragraph one", "Paragraph two"]}],
             "slides": [{"title": "Roadmap", "bullets": ["Phase one"], "notes": "Presenter notes stay attached", "design": {"background": "F4F0FF", "titleColor": "4A2870", "textColor": "24202A", "titleSize": 30, "bodySize": 18}}],
             "tables": [{"name": "Targets", "headers": ["Metric", "Value"], "rows": [["Growth", "12%"]]}],
-            "sheets": [{"name": "Budget", "rows": [["Item", "Amount"], ["Rent", "1200"], ["Total", "=SUM(B2:B2)"]], "cellStyles": [{"cell": "B2", "bold": True, "fontSize": 14, "numberFormat": "0.00", "fillColor": "FFFFFF", "fontColor": "222222"}]}],
+            "sheets": [{"name": "Budget", "rows": [["Item", "Amount"], ["Rent", "1200"], ["Total", "=SUM(B2:B2)"]], "cellStyles": [{"cell": "B2", "bold": True, "fontSize": 14, "numberFormat": "0.00", "fillColor": "FFFFFF", "fontColor": "222222", "dataType": "number", "alignment": "right"}]}],
             "style": {"bold": True, "italic": False, "fontSize": 12},
         },
     }
@@ -237,3 +237,23 @@ def test_office_editor_rejects_invalid_slide_theme_color():
     with pytest.raises(ValueError, match="background"):
         worker_main.process_project_message(json.dumps(payload))
 
+
+
+
+def test_office_editor_rejects_invalid_cell_data_type_and_alignment():
+    for style, message in (
+        ({"cell": "A1", "dataType": "binary"}, "dataType"),
+        ({"cell": "A1", "alignment": "diagonal"}, "alignment"),
+    ):
+        payload = {
+            "id": "office-cell-style-invalid",
+            "description": "Reject unsupported cell settings",
+            "formats": ["XLSX"],
+            "editedContent": {
+                "title": "Workbook",
+                "summary": "Test",
+                "sheets": [{"name": "Data", "rows": [["x"]], "cellStyles": [style]}],
+            },
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
