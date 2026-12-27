@@ -154,6 +154,15 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     "bodyAlignment": raw_design.get("bodyAlignment") if raw_design.get("bodyAlignment") in ("left", "center", "right") else "left",
                     "layout": raw_design.get("layout") if raw_design.get("layout") in ("title_content", "title_only", "section_header", "blank") else "title_content",
                 },
+                "table": (lambda raw: {
+                    "headers": [str(cell)[:120] for cell in raw.get("headers", [])[:8]],
+                    "rows": [[str(cell)[:500] for cell in row[:8]] for row in raw.get("rows", []) if isinstance(row, list)][:20],
+                    "headerFill": _safe_hex(raw.get("headerFill"), "4A2870"),
+                    "headerTextColor": _safe_hex(raw.get("headerTextColor"), "FFFFFF"),
+                    "bandFill": _safe_hex(raw.get("bandFill"), "F3EFF8"),
+                    "borderColor": _safe_hex(raw.get("borderColor"), "D8D0E2"),
+                    "bandedRows": bool(raw.get("bandedRows", True)),
+                })(item.get("table") if isinstance(item.get("table"), dict) else {}),
                 "charts": [
                     {
                         "type": chart.get("type") if chart.get("type") in ("bar", "line", "pie") else "bar",
@@ -361,6 +370,36 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                             run.font.bold = design["bodyBold"]
                             run.font.italic = design["bodyItalic"]
                             run.font.color.rgb = _rgb(design["textColor"])
+            slide_table = item["table"]
+            if slide_table["headers"] and slide_table["rows"]:
+                table_rows = [slide_table["headers"]] + slide_table["rows"]
+                table_top = Inches(5.15) if item["charts"] else Inches(2.0)
+                table_height = Inches(1.75) if item["charts"] else Inches(4.5)
+                table_shape = slide.shapes.add_table(
+                    len(table_rows), len(slide_table["headers"]),
+                    Inches(0.8), table_top, Inches(8.4), table_height
+                )
+                ppt_table = table_shape.table
+                for row_index, row_values in enumerate(table_rows):
+                    for column_index in range(len(slide_table["headers"])):
+                        cell = ppt_table.cell(row_index, column_index)
+                        cell.text = row_values[column_index] if column_index < len(row_values) else ""
+                        cell.fill.solid()
+                        if row_index == 0:
+                            cell.fill.fore_color.rgb = _rgb(slide_table["headerFill"])
+                        elif slide_table["bandedRows"] and row_index % 2 == 0:
+                            cell.fill.fore_color.rgb = _rgb(slide_table["bandFill"])
+                        else:
+                            cell.fill.fore_color.rgb = _rgb("FFFFFF")
+                        for paragraph in cell.text_frame.paragraphs:
+                            for run in paragraph.runs:
+                                run.font.size = Pt(11)
+                                run.font.bold = row_index == 0
+                                run.font.color.rgb = _rgb(slide_table["headerTextColor"] if row_index == 0 else design["textColor"])
+                for row in ppt_table.rows:
+                    for cell in row.cells:
+                        cell.margin_left = Inches(0.08)
+                        cell.margin_right = Inches(0.08)
             for chart_index, chart in enumerate(item["charts"]):
                 categories = chart["categories"]
                 series = chart["series"]
