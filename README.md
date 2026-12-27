@@ -42,7 +42,10 @@ The Android debug build targets the Android emulator host at `http://10.0.2.2:80
 - `POST /v1/auth/logout` — revokes the bearer session.
 - `POST /v1/projects` — requires a bearer token, validates a project brief, stores its owner ID and enqueues it.
 - `GET /v1/projects` — requires a bearer token and returns the latest 50 projects owned by that account, newest first.
-- `GET /v1/projects/{id}` — requires a bearer token and returns the project brief, artifact names, bounded content preview and generation-state timeline only to the owner.
+- `GET /v1/projects/{id}` — returns one immutable project version, including its brief, preview and generation timeline.
+- `POST /v1/projects/{id}/versions` — creates a new immutable version from an updated brief.
+- `GET /v1/projects/{id}/versions` — lists the project's version history.
+- `POST /v1/projects/{id}/versions/{versionId}/activate` — restores a completed version as the active project version.
 - `GET /v1/projects/{id}/artifacts/{index}/download-url` — checks the bearer session and project owner, then asks the internal worker to mint a five-minute signed S3 URL.
 
 Initial abuse controls: Redis-backed per-client limits of 5 registrations/minute, 10 login attempts/minute, 10 project-creation requests/minute and 120 project list/status reads per minute and 30 artifact URL requests per minute. Account passwords are BCrypt-hashed; session tokens are random opaque values and only their SHA-256 hashes are stored in PostgreSQL. Sessions expire after 30 days and can be revoked by logout. Project list membership is indexed per account in Redis; list results are re-checked against the stored owner ID. Project detail and artifact URL routes enforce owner matching and return 404 for another user's project. The API does not expose stored S3 keys or pre-generated URLs in project responses. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys.
@@ -67,7 +70,7 @@ Project creation example:
 4. Files are uploaded to MinIO/S3-compatible storage.
 5. The worker stores a bounded text preview and appends status events to the generation timeline. The job is marked `completed`; artifact metadata stores object keys only. After an owner-authorized request, the worker creates a signed URL valid for five minutes.
 
-The Android project detail screen shows a bounded text preview and generation-state history. The generator creates office file structures from AI output; it does not yet include in-app office/PDF rendering, advanced layout editing, charts/diagrams, source verification or web research retrieval. Research output must not invent sources, DOI identifiers or citations. Those capabilities require separate verified retrieval and validation stages.
+The Android project detail screen shows a bounded text preview, generation-state history, immutable version history, side-by-side summary comparison, new-version creation and restoration of completed versions. Each generation is stored as a separate version; the active version pointer advances only when a generation completes successfully, and late completion of an older job cannot replace a newer completed version. The generator creates office file structures from AI output; it does not yet include in-app office/PDF rendering, advanced layout editing, charts/diagrams, source verification or web research retrieval. Research output must not invent sources, DOI identifiers or citations. Those capabilities require separate verified retrieval and validation stages.
 
 ## Current limitations and security
 
