@@ -661,7 +661,10 @@ fun OfficeEditorDialog(
                                     EditorField(if (isRussian) "Абзацы (пустая строка — новый абзац)" else "Paragraphs (blank line starts a new paragraph)", (0 until body.length()).joinToString("\n\n") { body.optString(it) }, { value ->
                                         val paragraphs = JSONArray()
                                         value.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }.forEach { paragraphs.put(it.trim()) }
-                                        updateObjectArray("sections", index) { it.put("body", paragraphs) }
+                                        updateObjectArray("sections", index) {
+                                            it.put("body", paragraphs)
+                                            it.put("bodyRuns", JSONArray())
+                                        }
                                     }, height = 170)
                                     val bodyStyles = section.optJSONArray("bodyStyles") ?: JSONArray()
                                     if (body.length() > 0) {
@@ -717,7 +720,9 @@ fun OfficeEditorDialog(
                                                     EditorAction("−") { updateParagraphRun(index, paragraphIndex, runIndex, "fontSize", (runSize - 1).coerceAtLeast(8)) }
                                                     Text("$runSize", color = EditorMuted, fontSize = 9.sp)
                                                     EditorAction("+") { updateParagraphRun(index, paragraphIndex, runIndex, "fontSize", (runSize + 1).coerceAtMost(48)) }
-                                                    EditorAction(if (isRussian) "Удалить фрагмент" else "Remove fragment") { removeParagraphRun(index, paragraphIndex, runIndex) }
+                                                    if (paragraphRuns.length() > 1) {
+                                                        EditorAction(if (isRussian) "Удалить фрагмент" else "Remove fragment") { removeParagraphRun(index, paragraphIndex, runIndex) }
+                                                    }
                                                 }
                                                 EditorField(
                                                     if (isRussian) "Цвет фрагмента HEX" else "Fragment color HEX",
