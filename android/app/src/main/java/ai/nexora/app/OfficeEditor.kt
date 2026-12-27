@@ -108,6 +108,56 @@ fun OfficeEditorDialog(
             slide.put("design", design)
         }
     }
+    fun updateSlideChart(slideIndex: Int, chartIndex: Int, block: (JSONObject) -> Unit) {
+        updateObjectArray("slides", slideIndex) { slide ->
+            val charts = slide.optJSONArray("charts") ?: JSONArray()
+            val chart = JSONObject((charts.optJSONObject(chartIndex) ?: JSONObject()).toString())
+            block(chart)
+            charts.put(chartIndex, chart)
+            slide.put("charts", charts)
+        }
+    }
+    fun addSlideChart(slideIndex: Int) {
+        updateObjectArray("slides", slideIndex) { slide ->
+            val charts = slide.optJSONArray("charts") ?: JSONArray()
+            val chart = JSONObject()
+                .put("type", "bar")
+                .put("title", if (isRussian) "Новая диаграмма" else "New chart")
+                .put("categories", JSONArray().put("A").put("B").put("C"))
+                .put("series", JSONArray().put(JSONObject().put("name", "Series 1").put("values", JSONArray().put(1).put(2).put(3))))
+            charts.put(chart)
+            slide.put("charts", charts)
+        }
+    }
+    fun removeSlideChart(slideIndex: Int, chartIndex: Int) {
+        updateObjectArray("slides", slideIndex) { slide ->
+            val charts = slide.optJSONArray("charts") ?: JSONArray()
+            val rebuilt = JSONArray()
+            for (i in 0 until charts.length()) if (i != chartIndex) rebuilt.put(charts.opt(i))
+            slide.put("charts", rebuilt)
+        }
+    }
+    fun updateChartSeries(slideIndex: Int, chartIndex: Int, seriesIndex: Int, block: (JSONObject) -> Unit) {
+        updateSlideChart(slideIndex, chartIndex) { chart ->
+            val series = chart.optJSONArray("series") ?: JSONArray()
+            val item = JSONObject((series.optJSONObject(seriesIndex) ?: JSONObject()).toString())
+            block(item)
+            series.put(seriesIndex, item)
+            chart.put("series", series)
+        }
+    }
+    fun addChartSeries(slideIndex: Int, chartIndex: Int) {
+        updateSlideChart(slideIndex, chartIndex) { chart ->
+            val series = chart.optJSONArray("series") ?: JSONArray()
+            if (series.length() < 6) {
+                val categories = chart.optJSONArray("categories") ?: JSONArray()
+                val values = JSONArray()
+                repeat(categories.length()) { values.put(0) }
+                series.put(JSONObject().put("name", "Series ${series.length() + 1}").put("values", values))
+                chart.put("series", series)
+            }
+        }
+    }
     fun updateCellStyle(sheetIndex: Int, cellRef: String, styleKey: String, value: Any) {
         updateObjectArray("sheets", sheetIndex) { sheet ->
             val styles = sheet.optJSONArray("cellStyles") ?: JSONArray()
@@ -235,7 +285,15 @@ fun OfficeEditorDialog(
                                     }, height = 130)
                                     EditorField(if (isRussian) "Заметки докладчика" else "Speaker notes", slide.optString("notes"), { value -> updateObjectArray("slides", index) { it.put("notes", value) } }, height = 100)
                                     val design = slide.optJSONObject("design") ?: JSONObject()
-                                    Text(if (isRussian) "Оформление слайда" else "Slide design", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    val layouts = listOf("title_content", "title_only", "section_header", "blank")
+                                    val layoutLabels = if (isRussian) listOf("Заголовок + содержимое", "Только заголовок", "Разделитель", "Пустой") else listOf("Title + content", "Title only", "Section header", "Blank")
+                                    val layout = design.optString("layout", "title_content")
+                                    val layoutIndex = layouts.indexOf(layout).coerceAtLeast(0)
+                                    Text(if (isRussian) "Макет слайда" else "Slide layout", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    EditorAction(layoutLabels[layoutIndex]) {
+                                        updateSlideDesign(index, "layout", layouts[(layoutIndex + 1) % layouts.size])
+                                    }
+                                    Text(if (isRussian) "Оформление" else "Appearance", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                                     EditorField(if (isRussian) "Фон HEX (например F4F0FF)" else "Background HEX (e.g. F4F0FF)", design.optString("background", "F4F0FF"), { value -> updateSlideDesign(index, "background", value.trim().removePrefix("#").uppercase().take(6)) })
                                     EditorField(if (isRussian) "Цвет заголовка HEX" else "Title color HEX", design.optString("titleColor", "4A2870"), { value -> updateSlideDesign(index, "titleColor", value.trim().removePrefix("#").uppercase().take(6)) })
                                     EditorField(if (isRussian) "Цвет текста HEX" else "Body color HEX", design.optString("textColor", "24202A"), { value -> updateSlideDesign(index, "textColor", value.trim().removePrefix("#").uppercase().take(6)) })
@@ -251,9 +309,51 @@ fun OfficeEditorDialog(
                                         Text("$bodySize pt", color = EditorText, fontSize = 9.sp)
                                         EditorAction("+") { updateSlideDesign(index, "bodySize", (bodySize + 1).coerceAtMost(32)) }
                                     }
+                                    val charts = slide.optJSONArray("charts") ?: JSONArray()
+                                    Text(if (isRussian) "Диаграммы" else "Charts", color = EditorAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    (0 until charts.length()).forEach { chartIndex ->
+                                        val chart = charts.optJSONObject(chartIndex) ?: JSONObject()
+                                        EditorCard {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(if (isRussian) "Диаграмма ${chartIndex + 1}" else "Chart ${chartIndex + 1}", color = EditorText, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                                EditorAction(if (isRussian) "Удалить" else "Remove") { removeSlideChart(index, chartIndex) }
+                                            }
+                                            val chartTypes = listOf("bar", "line", "pie")
+                                            val chartLabels = if (isRussian) listOf("Столбчатая", "Линейная", "Круговая") else listOf("Column", "Line", "Pie")
+                                            val chartType = chart.optString("type", "bar")
+                                            val chartTypeIndex = chartTypes.indexOf(chartType).coerceAtLeast(0)
+                                            EditorAction((if (isRussian) "Тип: " else "Type: ") + chartLabels[chartTypeIndex]) {
+                                                updateSlideChart(index, chartIndex) { it.put("type", chartTypes[(chartTypeIndex + 1) % chartTypes.size]) }
+                                            }
+                                            EditorField(if (isRussian) "Название диаграммы" else "Chart title", chart.optString("title"), { value -> updateSlideChart(index, chartIndex) { it.put("title", value) } })
+                                            val categories = chart.optJSONArray("categories") ?: JSONArray()
+                                            EditorField(if (isRussian) "Категории через запятую" else "Categories separated by commas", (0 until categories.length()).joinToString(", ") { categories.optString(it) }, { value ->
+                                                val values = JSONArray()
+                                                value.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(20).forEach { values.put(it) }
+                                                updateSlideChart(index, chartIndex) { it.put("categories", values) }
+                                            }, height = 70)
+                                            val series = chart.optJSONArray("series") ?: JSONArray()
+                                            (0 until series.length()).forEach { seriesIndex ->
+                                                val item = series.optJSONObject(seriesIndex) ?: JSONObject()
+                                                Text(if (isRussian) "Ряд данных ${seriesIndex + 1}" else "Data series ${seriesIndex + 1}", color = EditorMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                                EditorField(if (isRussian) "Название ряда" else "Series name", item.optString("name"), { value -> updateChartSeries(index, chartIndex, seriesIndex) { it.put("name", value) } }, height = 54)
+                                                val numbers = item.optJSONArray("values") ?: JSONArray()
+                                                EditorField(if (isRussian) "Числа через запятую" else "Numbers separated by commas", (0 until numbers.length()).joinToString(", ") { numbers.optString(it) }, { value ->
+                                                    val parsed = JSONArray()
+                                                    value.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(20).forEach { token -> token.toDoubleOrNull()?.let { parsed.put(it) } }
+                                                    updateChartSeries(index, chartIndex, seriesIndex) { it.put("values", parsed) }
+                                                }, height = 70)
+                                            }
+                                            EditorAction(if (isRussian) "+ Добавить ряд" else "+ Add series") { addChartSeries(index, chartIndex) }
+                                            if (categories.length() == 0 || series.length() == 0 || (0 until series.length()).any { (series.optJSONObject(it)?.optJSONArray("values")?.length() ?: 0) != categories.length() }) {
+                                                Text(if (isRussian) "Количество значений в каждом ряду должно совпадать с количеством категорий." else "Each series must have the same number of values as categories.", color = Color(0xFFFFB4AB), fontSize = 9.sp)
+                                            }
+                                        }
+                                    }
+                                    EditorAction(if (isRussian) "+ Добавить диаграмму" else "+ Add chart") { addSlideChart(index) }
                                 }
                             }
-                            EditorAction(if (isRussian) "+ Добавить слайд" else "+ Add slide") { addObject("slides", JSONObject().put("title", if (isRussian) "Новый слайд" else "New slide").put("bullets", JSONArray()).put("notes", "")) }
+                            EditorAction(if (isRussian) "+ Добавить слайд" else "+ Add slide") { addObject("slides", JSONObject().put("title", if (isRussian) "Новый слайд" else "New slide").put("bullets", JSONArray()).put("notes", "").put("design", JSONObject().put("layout", "title_content"))) }
                         }
                         "tables" -> {
                             (0 until tables.length()).forEach { index ->
