@@ -86,7 +86,7 @@ object OfficeBinaryParser {
         while (p.eventType != XmlPullParser.END_DOCUMENT) {
             when (p.eventType) {
                 XmlPullParser.START_TAG -> when (localName(p)) {
-                    "tbl" -> { inTable = true; currentTableRows.put(JSONObject()) }
+                    "tbl" -> { inTable = true }
                     "tr" -> { inRow = true }
                     "tc" -> { inCell = true; currentCell.setLength(0) }
                     "p" -> { inParagraph = true; currentParagraph.setLength(0) }
