@@ -9,6 +9,16 @@ import java.net.URL
 
 data class ArtifactDto(val name: String)
 
+data class GenerationEventDto(val status: String, val message: String, val createdAt: String)
+data class PreviewSectionDto(val heading: String, val body: List<String>)
+data class PreviewSlideDto(val title: String, val bullets: List<String>)
+data class ProjectPreviewDto(
+    val title: String,
+    val summary: String,
+    val sections: List<PreviewSectionDto>,
+    val slides: List<PreviewSlideDto>
+)
+
 data class ProjectJobDto(
     val id: String,
     val name: String,
@@ -17,7 +27,9 @@ data class ProjectJobDto(
     val message: String,
     val formats: List<String>,
     val artifacts: List<ArtifactDto> = emptyList(),
-    val createdAt: String = ""
+    val createdAt: String = "",
+    val preview: ProjectPreviewDto? = null,
+    val history: List<GenerationEventDto> = emptyList()
 )
 
 data class AuthSessionDto(
@@ -89,6 +101,44 @@ object ProjectApi {
 
     private fun parseProject(text: String): ProjectJobDto {
         val json = JSONObject(text)
+        val previewJson = json.optJSONObject("preview")
+        val preview = previewJson?.let { value ->
+            ProjectPreviewDto(
+                title = value.optString("title"),
+                summary = value.optString("summary"),
+                sections = value.optJSONArray("sections")?.let { array ->
+                    (0 until array.length()).mapNotNull { index ->
+                        array.optJSONObject(index)?.let { section ->
+                            PreviewSectionDto(
+                                heading = section.optString("heading"),
+                                body = section.optJSONArray("body")?.let { body ->
+                                    (0 until body.length()).map { body.optString(it) }
+                                } ?: emptyList()
+                            )
+                        }
+                    }
+                } ?: emptyList(),
+                slides = value.optJSONArray("slides")?.let { array ->
+                    (0 until array.length()).mapNotNull { index ->
+                        array.optJSONObject(index)?.let { slide ->
+                            PreviewSlideDto(
+                                title = slide.optString("title"),
+                                bullets = slide.optJSONArray("bullets")?.let { bullets ->
+                                    (0 until bullets.length()).map { bullets.optString(it) }
+                                } ?: emptyList()
+                            )
+                        }
+                    }
+                } ?: emptyList()
+            )
+        }
+        val history = json.optJSONArray("history")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                array.optJSONObject(index)?.let { event ->
+                    GenerationEventDto(event.optString("status"), event.optString("message"), event.optString("createdAt"))
+                }
+            }
+        } ?: emptyList()
         return ProjectJobDto(
             id = json.optString("id"),
             name = json.optString("name"),
@@ -105,7 +155,9 @@ object ProjectApi {
                     }
                 }
             } ?: emptyList(),
-            createdAt = json.optString("createdAt")
+            createdAt = json.optString("createdAt"),
+            preview = preview,
+            history = history
         )
     }
 
