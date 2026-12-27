@@ -15,7 +15,7 @@
 
 ## Implemented in the development API
 
-- Redis-backed fixed-window limits: 10 project creation requests/minute and 120 project status reads/minute per direct client connection address.
+- Redis-backed fixed-window limits: 10 project creation requests/minute, 5 new-version requests/minute, 120 project status reads/minute and 30 artifact URL requests/minute per direct client connection address.
 - Rate-limit counter increment and expiry are executed atomically in Redis.
 - Rate-limit keys contain a SHA-256 fingerprint rather than a raw client address.
 - The API returns HTTP 429 with `Retry-After: 60` when a limit is exceeded and fails closed with HTTP 503 if Redis rate limiting is unavailable.
