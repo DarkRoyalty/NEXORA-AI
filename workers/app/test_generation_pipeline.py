@@ -208,3 +208,37 @@ def test_generates_docx_page_layout_headers_numbers_and_styled_tables(tmp_path: 
     assert band_shading is not None and band_shading.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}fill") == "EEE8F8"
     assert table.rows[0].cells[0].paragraphs[0].runs[0].bold is True
     assert str(table.rows[0].cells[0].paragraphs[0].runs[0].font.color.rgb) == "FFFFFF"
+
+
+def test_generates_native_editable_powerpoint_table(tmp_path: Path):
+    content = {
+        "title": "Project status",
+        "summary": "Table test",
+        "slides": [{
+            "title": "Delivery status",
+            "bullets": ["Current delivery overview"],
+            "table": {
+                "headers": ["Workstream", "Status", "Owner"],
+                "rows": [["Mobile", "Ready", "Team A"], ["Backend", "Review", "Team B"]],
+                "headerFill": "3D245F",
+                "headerTextColor": "FFFFFF",
+                "bandFill": "EEE8F8",
+                "borderColor": "A18ABF",
+                "bandedRows": True,
+            },
+        }],
+    }
+    generate_artifacts(content=content, formats=["PPTX"], project_name="Project status", output_dir=tmp_path)
+    deck = Presentation(tmp_path / "Project-status.pptx")
+    slide = deck.slides[1]
+    table_shape = next(shape for shape in slide.shapes if shape.has_table)
+    table = table_shape.table
+    assert len(table.rows) == 3
+    assert len(table.columns) == 3
+    assert table.cell(0, 0).text == "Workstream"
+    assert table.cell(1, 1).text == "Ready"
+    assert str(table.cell(0, 0).fill.fore_color.rgb) == "3D245F"
+    assert str(table.cell(2, 0).fill.fore_color.rgb) == "EEE8F8"
+    assert str(table.cell(0, 0).text_frame.paragraphs[0].runs[0].font.color.rgb) == "FFFFFF"
+    border = table.cell(0, 0)._tc.tcPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}lnL")
+    assert border is not None
