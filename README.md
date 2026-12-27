@@ -31,7 +31,7 @@ AI Office & Document Generation Platform.
 6. Worker health: `http://localhost:8090/health`.
 7. MinIO console: `http://localhost:9001` (local development credentials are configured in `.env`).
 
-For local Android emulator downloads, `S3_PUBLIC_ENDPOINT` defaults to `http://localhost:9000`; for a physical device or deployment, set it to an endpoint reachable by that client.
+For local Android emulator downloads, `S3_PUBLIC_ENDPOINT` defaults to `http://10.0.2.2:9000` for the Android emulator; use the host LAN address for a physical device and a public HTTPS endpoint in deployment; for a physical device or deployment, set it to an endpoint reachable by that client.
 
 The Android debug build targets the Android emulator host at `http://10.0.2.2:8080`. A physical device needs a reachable API host configured through the Android build configuration.
 
