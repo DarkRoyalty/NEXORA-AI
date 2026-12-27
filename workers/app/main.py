@@ -198,6 +198,32 @@ def _validate_edited_content(content: object) -> dict:
                 raise ValueError("Edited workbook row is invalid")
             for cell in row:
                 require_text(cell, f"sheets[{index}].cells", 4000)
+        charts = sheet.get("charts", [])
+        if not isinstance(charts, list) or len(charts) > 4:
+            raise ValueError("Edited workbook charts are invalid")
+        for chart in charts:
+            if not isinstance(chart, dict) or chart.get("type", "bar") not in ("bar", "line", "pie"):
+                raise ValueError("Edited workbook chart type is invalid")
+            require_text(chart.get("title", "Chart"), f"sheets[{index}].chart.title", 120)
+            category_column = chart.get("categoryColumn", "A")
+            value_columns = chart.get("valueColumns", [])
+            if not isinstance(category_column, str) or not re.fullmatch(r"[A-Z]{1,2}", category_column):
+                raise ValueError("Edited workbook chart category column is invalid")
+            def column_number(column: str) -> int:
+                result = 0
+                for character in column:
+                    result = result * 26 + ord(character) - 64
+                return result
+            if column_number(category_column) > 60 or not isinstance(value_columns, list) or not 1 <= len(value_columns) <= 6:
+                raise ValueError("Edited workbook chart columns are invalid")
+            for column in value_columns:
+                if not isinstance(column, str) or not re.fullmatch(r"[A-Z]{1,2}", column) or column_number(column) > 60:
+                    raise ValueError("Edited workbook chart value column is invalid")
+            header_row = chart.get("headerRow", 1)
+            first_data_row = chart.get("firstDataRow", 2)
+            last_data_row = chart.get("lastDataRow", 10)
+            if any(isinstance(row, bool) or not isinstance(row, int) for row in (header_row, first_data_row, last_data_row)) or not (1 <= header_row < first_data_row <= last_data_row <= 500):
+                raise ValueError("Edited workbook chart row range is invalid")
         cell_styles = sheet.get("cellStyles", [])
         if not isinstance(cell_styles, list) or len(cell_styles) > 500:
             raise ValueError("Edited workbook cell styles are invalid")
