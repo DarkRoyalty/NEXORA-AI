@@ -161,7 +161,7 @@ private fun requestResearchSources(query: String, limit: Int = 8): JsonArray {
         setRequestProperty("X-Internal-Token", internalToken)
     }
     try {
-        val body = json.encodeToString(mapOf("query" to query, "limit" to limit))
+        val body = buildJsonObject { put("query", JsonPrimitive(query)); put("limit", JsonPrimitive(limit)) }.toString()
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
