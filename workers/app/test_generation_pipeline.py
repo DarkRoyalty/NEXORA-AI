@@ -377,3 +377,17 @@ def test_research_inline_citations_and_formatted_bibliography_across_office_form
     assert workbook["Sources"]["F2"].value == "APA"
     assert workbook["Data"]["B2"].value.endswith("(Lovelace, 2024)")
 
+def test_preserves_authored_references_when_no_verified_sources_are_attached():
+    from app.generation_pipeline import _normalise_content
+
+    normalized = _normalise_content({
+        "title": "Notes",
+        "summary": "",
+        "sections": [{"heading": "References", "body": ["A manually supplied reference."]}],
+        "slides": [{"title": "References", "bullets": ["A manually supplied slide reference."]}],
+        "sheets": [{"name": "Sources", "rows": [["Manual source"]]}],
+    }, "Notes")
+    assert normalized["sections"][0]["body"] == ["A manually supplied reference."]
+    assert normalized["slides"][0]["bullets"] == ["A manually supplied slide reference."]
+    assert normalized["sheets"][0]["rows"] == [["Manual source"]]
+
