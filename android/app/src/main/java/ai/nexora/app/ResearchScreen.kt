@@ -211,6 +211,15 @@ fun ResearchScreen(isRussian: Boolean) {
                         Text(if (isRussian) "Переместить (${selectedDois.size})" else "Move (${selectedDois.size})")
                     }
                 }
+                Button(onClick = {
+                    scope.launch {
+                        runCatching { ResearchApi.setCollectionBulk(selectedDois.toList(), ""); saved = ResearchApi.saved(); selectedDois = emptySet() }
+                            .onSuccess { message = if (isRussian) "Коллекция снята с выбранных публикаций." else "Collection assignment cleared from selected sources." }
+                            .onFailure { message = it.message ?: "Clear collection failed" }
+                    }
+                }, enabled = selectedDois.isNotEmpty(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) {
+                    Text(if (isRussian) "Очистить коллекцию у выбранных" else "Clear collection from selected")
+                }
                 Button(onClick = { confirmDelete = true }, enabled = selectedDois.isNotEmpty(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) {
                     Text(if (isRussian) "Удалить выбранные (${selectedDois.size})" else "Delete selected (${selectedDois.size})")
                 }
