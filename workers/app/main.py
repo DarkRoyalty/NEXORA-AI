@@ -45,6 +45,13 @@ def _mark_current_version(root_project_id: str, version_id: str, version_number:
     return bool(redis_client.eval(script, 1, f"nexora:project:{root_project_id}", str(version_number), version_id))
 
 
+def _build_revision_context(source_content: str | None, source_preview: str | None) -> str:
+    if source_content:
+        return "Existing project version content to revise (JSON):\\n" + source_content[:120000]
+    if source_preview:
+        return "Existing project version preview to use as revision context (JSON):\\n" + source_preview[:12000]
+    return ""
+
 def _build_preview(content: dict) -> dict:
     sections = content.get("sections", []) if isinstance(content.get("sections", []), list) else []
     slides = content.get("slides", []) if isinstance(content.get("slides", []), list) else []
@@ -100,17 +107,34 @@ async def process_and_generate(raw_payload: str) -> None:
 
     await asyncio.to_thread(_set_job_state, job_id, "generating_content", "AI is preparing structured document content.")
     gateway = AIGateway()
+    source_version_id = payload.get("sourceVersionId")
+    source_content = None
+    source_preview = None
+    if source_version_id:
+        source_key = f"nexora:job:{source_version_id}"
+        source_content, source_preview = await asyncio.gather(
+            asyncio.to_thread(redis_client.hget, source_key, "sourceContent"),
+            asyncio.to_thread(redis_client.hget, source_key, "preview"),
+        )
+    revision_context = _build_revision_context(source_content, source_preview)
     prompt = (
         f"Project name: {payload.get('name', 'NEXORA project')}\n"
         f"Requested output formats: {', '.join(payload['formats'])}\n"
-        f"User brief:\n{payload['description']}"
+        f"{revision_context}\n"
+        f"User brief and requested changes:\n{payload['description']}\n"
+        "When revising an existing version, preserve correct and useful material, apply the requested changes, "
+        "and do not claim changes that are not reflected in the generated content."
     )
     content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
 
     preview = _build_preview(content)
+    content_json = json.dumps(content, ensure_ascii=False)
+    metadata = {"preview": json.dumps(preview, ensure_ascii=False)}
+    if len(content_json) <= 250000:
+        metadata["sourceContent"] = content_json
     await asyncio.to_thread(
         redis_client.hset, f"nexora:job:{job_id}",
-        mapping={"preview": json.dumps(preview, ensure_ascii=False)},
+        mapping=metadata,
     )
     await asyncio.to_thread(_set_job_state, job_id, "creating_files", "Creating editable office files.")
     with tempfile.TemporaryDirectory(prefix=f"nexora-{job_id}-") as temp:
