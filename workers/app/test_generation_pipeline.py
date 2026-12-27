@@ -118,3 +118,50 @@ def test_generates_editable_xlsx_charts(tmp_path: Path):
     assert len(charts) == 1
     assert charts[0].type == "col"  # openpyxl stores vertical bar charts as column charts
     assert len(charts[0].series) == 2
+
+
+def test_generates_rich_docx_paragraph_and_pptx_slide_formatting(tmp_path: Path):
+    content = {
+        "title": "Formatted office",
+        "summary": "Formatting coverage",
+        "sections": [{
+            "heading": "Body",
+            "body": ["Centered colored text", "Justified underlined text"],
+            "bodyStyles": [
+                {"bold": True, "italic": True, "fontSize": 16, "textColor": "AA22CC", "alignment": "center"},
+                {"underline": True, "textColor": "1166AA", "alignment": "justify"},
+            ],
+        }],
+        "slides": [{
+            "title": "Styled slide",
+            "bullets": ["First point", "Second point"],
+            "design": {
+                "titleItalic": True,
+                "bodyBold": True,
+                "bodyItalic": True,
+                "titleAlignment": "center",
+                "bodyAlignment": "right",
+            },
+        }],
+    }
+    generate_artifacts(content=content, formats=["DOCX", "PPTX"], project_name="Formatted office", output_dir=tmp_path)
+
+    document = Document(tmp_path / "Formatted-office.docx")
+    first = next(paragraph for paragraph in document.paragraphs if paragraph.text == "Centered colored text")
+    second = next(paragraph for paragraph in document.paragraphs if paragraph.text == "Justified underlined text")
+    assert first.alignment == 1
+    assert first.runs[0].bold and first.runs[0].italic
+    assert str(first.runs[0].font.color.rgb) == "AA22CC"
+    assert second.alignment == 3
+    assert second.runs[0].underline is True
+    assert str(second.runs[0].font.color.rgb) == "1166AA"
+
+    deck = Presentation(tmp_path / "Formatted-office.pptx")
+    slide = deck.slides[1]
+    title_paragraph = slide.shapes.title.text_frame.paragraphs[0]
+    assert title_paragraph.alignment == 2
+    assert title_paragraph.runs[0].font.italic is True
+    body = slide.placeholders[1].text_frame.paragraphs
+    assert body[0].alignment == 3
+    assert body[0].runs[0].font.bold is True
+    assert body[0].runs[0].font.italic is True
