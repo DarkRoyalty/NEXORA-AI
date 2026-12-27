@@ -1055,11 +1055,17 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                             scope.launch {
                                 downloadMessage = if (isRussian) "Получаем защищённую ссылку..." else "Requesting a protected download link..."
                                 try {
-                                    val file = ProjectApi.downloadArtifact(project.id, index, context.cacheDir)
-                                    previewFile?.delete()
-                                    previewFile = file
-                                    previewTitle = artifact.name
-                                    downloadMessage = ""
+                                    if (artifact.name.lowercase(Locale.ROOT).endsWith(".pdf")) {
+                                        val file = ProjectApi.downloadArtifact(project.id, index, context.cacheDir)
+                                        previewFile?.delete()
+                                        previewFile = file
+                                        previewTitle = artifact.name
+                                        downloadMessage = ""
+                                    } else {
+                                        val url = ProjectApi.getArtifactDownloadUrl(project.id, index)
+                                        uriHandler.openUri(url)
+                                        downloadMessage = if (isRussian) "Для этого формата открыт внешний просмотрщик. Встроенный PDF-просмотр доступен для файлов PDF." else "Opened in the external viewer. In-app preview is currently available for PDF files."
+                                    }
                                 } catch (error: Exception) {
                                     downloadMessage = error.message ?: if (isRussian) "Не удалось получить файл." else "Could not retrieve the file."
                                 }
