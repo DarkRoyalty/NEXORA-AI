@@ -50,10 +50,16 @@ class AIGateway:
     """Small OpenAI-compatible chat-completions adapter.
 
     The base URL is operator-controlled configuration, never user input.
+    An optional transport allows deterministic tests without live network calls.
     """
 
-    def __init__(self, settings: AISettings | None = None) -> None:
+    def __init__(
+        self,
+        settings: AISettings | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self.settings = settings or AISettings.from_env()
+        self.transport = transport
 
     @property
     def available(self) -> bool:
@@ -80,7 +86,10 @@ class AIGateway:
             "response_format": {"type": "json_object"},
             "temperature": 0.3,
         }
-        async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=10.0)) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(90.0, connect=10.0),
+            transport=self.transport,
+        ) as client:
             response = await client.post(url, headers=headers, json=body)
             response.raise_for_status()
 
