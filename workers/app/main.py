@@ -184,6 +184,8 @@ def _validate_edited_content(content: object) -> dict:
         table_rows = slide_table.get("rows", [])
         if not isinstance(table_headers, list) or len(table_headers) > 8 or not isinstance(table_rows, list) or len(table_rows) > 20:
             raise ValueError("Edited slide table dimensions are invalid")
+        if table_rows and not table_headers:
+            raise ValueError("Edited slide table rows require headers")
         for cell in table_headers:
             require_text(cell, f"slides[{index}].table.headers", 120)
         for row in table_rows:
