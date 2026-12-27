@@ -409,3 +409,39 @@ def test_office_editor_rejects_workbook_charts_without_real_data():
         }
         with pytest.raises(ValueError, match=message):
             worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_rejects_invalid_rich_text_formatting():
+    cases = [
+        (
+            {"sections": [{"heading": "Body", "body": ["Text"], "bodyStyles": [{"textColor": "GGGGGG"}]}]},
+            "paragraph text color",
+        ),
+        (
+            {"sections": [{"heading": "Body", "body": ["Text"], "bodyStyles": [{"alignment": "diagonal"}]}]},
+            "paragraph alignment",
+        ),
+        (
+            {"sections": [{"heading": "Body", "body": ["Text"], "bodyStyles": [{"underline": "yes"}]}]},
+            "underline style",
+        ),
+        (
+            {"slides": [{"title": "Slide", "bullets": [], "design": {"titleAlignment": "justify"}}]},
+            "titleAlignment",
+        ),
+        (
+            {"slides": [{"title": "Slide", "bullets": [], "design": {"bodyItalic": "yes"}}]},
+            "bodyItalic",
+        ),
+    ]
+    for changed, message in cases:
+        edited_content = {"title": "Formatting", "summary": "Test", "sections": [], "slides": []}
+        edited_content.update(changed)
+        payload = {
+            "id": "office-rich-format-invalid",
+            "description": "Reject unsupported rich formatting",
+            "formats": ["DOCX", "PPTX"],
+            "editedContent": edited_content,
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
