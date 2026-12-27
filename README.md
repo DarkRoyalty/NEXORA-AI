@@ -40,6 +40,8 @@ The Android debug build targets the Android emulator host at `http://10.0.2.2:80
 - `POST /v1/projects` — validates a project brief, stores metadata in Redis and enqueues it.
 - `GET /v1/projects/{id}` — returns the latest job status and, when complete, artifact metadata and signed download URLs.
 
+Initial abuse controls: Redis-backed per-client limits of 10 project-creation requests/minute and 120 status reads/minute. The API validates canonical UUID project IDs and fails closed if Redis rate limiting is unavailable. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys; raw addresses are not written into those keys.
+
 Request example:
 
 ```json
@@ -63,7 +65,7 @@ The generator creates office file structures from AI output; it does not yet inc
 ## Current limitations and security
 
 - Provider access requires operator-supplied server-side credentials; no provider key is bundled in the APK.
-- The API is an early development scaffold. Authentication, project ownership, authorization, rate limits, billing enforcement, durable database-backed job records, artifact lifecycle policies and production observability are required before public deployment.
+- The API is an early development scaffold. Per-project authentication/ownership, account authorization, billing enforcement, durable database-backed job records, artifact lifecycle policies and production observability are still required before public deployment. The current rate limits are an abuse-control baseline, not a substitute for authentication.
 - Signed links are currently one hour long. Configure `S3_PUBLIC_ENDPOINT` to a host reachable by the user downloading the file.
 - This is not a public production service until deployed and secured.
 
