@@ -85,6 +85,17 @@ fun OfficeEditorDialog(
         array.put(value)
         replaceArray(key, array)
     }
+    fun moveObject(key: String, index: Int, delta: Int) {
+        val array = JSONObject(draft).optJSONArray(key) ?: JSONArray()
+        val target = index + delta
+        if (target !in 0 until array.length()) return
+        val values = (0 until array.length()).map { array.opt(it) }.toMutableList()
+        val item = values.removeAt(index)
+        values.add(target, item)
+        val rebuilt = JSONArray()
+        values.forEach { rebuilt.put(it) }
+        replaceArray(key, rebuilt)
+    }
     fun text(key: String, value: String) = mutate { it.put(key, value) }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -126,6 +137,8 @@ fun OfficeEditorDialog(
                                 EditorCard {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(if (isRussian) "Раздел ${index + 1}" else "Section ${index + 1}", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        EditorAction("↑") { moveObject("sections", index, -1) }
+                                        EditorAction("↓") { moveObject("sections", index, 1) }
                                         EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("sections", index) }
                                     }
                                     EditorField(if (isRussian) "Заголовок раздела" else "Section heading", section.optString("heading"), { value -> updateObjectArray("sections", index) { it.put("heading", value) } })
@@ -145,6 +158,8 @@ fun OfficeEditorDialog(
                                 EditorCard {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(if (isRussian) "Слайд ${index + 1}" else "Slide ${index + 1}", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        EditorAction("↑") { moveObject("slides", index, -1) }
+                                        EditorAction("↓") { moveObject("slides", index, 1) }
                                         EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("slides", index) }
                                     }
                                     EditorField(if (isRussian) "Заголовок" else "Title", slide.optString("title"), { value -> updateObjectArray("slides", index) { it.put("title", value) } })
@@ -165,6 +180,8 @@ fun OfficeEditorDialog(
                                 EditorCard {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(if (isRussian) "Таблица ${index + 1}" else "Table ${index + 1}", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        EditorAction("↑") { moveObject("tables", index, -1) }
+                                        EditorAction("↓") { moveObject("tables", index, 1) }
                                         EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("tables", index) }
                                     }
                                     EditorField(if (isRussian) "Название таблицы" else "Table name", table.optString("name"), { value -> updateObjectArray("tables", index) { it.put("name", value) } })
@@ -197,6 +214,8 @@ fun OfficeEditorDialog(
                                 EditorCard {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(if (isRussian) "Лист ${index + 1}" else "Sheet ${index + 1}", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        EditorAction("↑") { moveObject("sheets", index, -1) }
+                                        EditorAction("↓") { moveObject("sheets", index, 1) }
                                         EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("sheets", index) }
                                     }
                                     EditorField(if (isRussian) "Имя листа" else "Sheet name", sheet.optString("name"), { value -> updateObjectArray("sheets", index) { it.put("name", value.take(31)) } })
