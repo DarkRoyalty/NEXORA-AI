@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Dialog
@@ -45,7 +43,6 @@ private val OfficeCard = Color(0xFF211A2D)
 private val OfficeText = Color(0xFFF7F2FF)
 private val OfficeMuted = Color(0xFFAAA1B8)
 private val OfficeAccent = Color(0xFFD1B5FF)
-private val OfficeLine = Color(0xFF393047)
 
 /**
  * Read-only Office preview backed by the exact structured source content saved with a project version.
@@ -154,7 +151,7 @@ fun OfficePreviewDialog(
                                 items(rows.size) { rowIndex ->
                                     val values = rows[rowIndex].asStrings()
                                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        values.forEachIndexed { columnIndex, value ->
+                                        values.forEach { value ->
                                             val isFormula = value.trimStart().startsWith("=")
                                             Surface(color = if (rowIndex == 0) OfficeAccent.copy(alpha = 0.18f) else OfficeCard, shape = RoundedCornerShape(5.dp)) {
                                                 Column(Modifier.width(118.dp).padding(7.dp)) {
