@@ -314,6 +314,7 @@ fun OfficeEditorDialog(
         mutableStateOf(runCatching { JSONObject(contentJson).toString() }.getOrElse { JSONObject().put("title", "Document").put("summary", "").put("sections", JSONArray()).put("slides", JSONArray()).put("tables", JSONArray()).put("sheets", JSONArray()).toString() })
     }
     var tab by remember(contentJson) { mutableStateOf("document") }
+    var selectedCitationTarget by remember(contentJson) { mutableStateOf(0 to 0) }
     val content = remember(draft) { runCatching { JSONObject(draft) }.getOrElse { JSONObject() } }
     val sections = content.optJSONArray("sections") ?: JSONArray()
     val slides = content.optJSONArray("slides") ?: JSONArray()
@@ -781,7 +782,7 @@ fun OfficeEditorDialog(
                                                     fontSize = 9.sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
+                                                    modifier = Modifier.weight(1f).clickableEditor { selectedCitationTarget = index to paragraphIndex }
                                                 )
                                                 EditorAction(if (paragraphBold) "B" else "b") { updateParagraphStyle(index, paragraphIndex, "bold", !paragraphBold) }
                                                 EditorAction(if (paragraphItalic) "I" else "i") { updateParagraphStyle(index, paragraphIndex, "italic", !paragraphItalic) }
@@ -1355,9 +1356,40 @@ fun OfficeEditorDialog(
                             EditorAction(if (isRussian) "+ Добавить лист" else "+ Add sheet") { addObject("sheets", JSONObject().put("name", "Sheet ${sheets.length() + 1}").put("rows", JSONArray())) }
                         }
                         "sources" -> {
+                            val citationStyle = content.optString("citationStyle", "apa")
                             OfficeResearchSourcePicker(
                                 isRussian = isRussian,
-                                onInsert = { selected -> insertResearchSources(selected) }
+                                citationStyle = citationStyle,
+                                onStyleChange = { style -> mutate { it.put("citationStyle", style) } },
+                                onInsert = { selected, inlineOnly ->
+                                    if (inlineOnly) {
+                                        mutate { root ->
+                                            val sectionArray = root.optJSONArray("sections") ?: JSONArray()
+                                            val sectionIndex = selectedCitationTarget.first.coerceIn(0, maxOf(0, sectionArray.length() - 1))
+                                            val section = sectionArray.optJSONObject(sectionIndex)
+                                            if (section != null) {
+                                                val paragraphs = section.optJSONArray("body") ?: JSONArray()
+                                                val paragraphIndex = selectedCitationTarget.second.coerceIn(0, maxOf(0, paragraphs.length() - 1))
+                                                if (paragraphs.length() > 0) {
+                                                    val existing = paragraphs.optString(paragraphIndex)
+                                                    val markers = selected.joinToString(" ") { "{{cite:${it.doi}}}" }
+                                                    paragraphs.put(paragraphIndex, (existing.trimEnd() + " " + markers).trim())
+                                                    section.put("body", paragraphs)
+                                                    section.put("bodyRuns", JSONArray())
+                                                    sectionArray.put(sectionIndex, section)
+                                                    root.put("sections", sectionArray)
+                                                    val byDoi = linkedMapOf<String, JSONObject>()
+                                                    val oldSources = root.optJSONArray("sources") ?: JSONArray()
+                                                    for (i in 0 until oldSources.length()) oldSources.optJSONObject(i)?.let { byDoi[it.optString("doi").lowercase()] = JSONObject(it.toString()) }
+                                                    selected.forEach { source ->
+                                                        byDoi[source.doi.lowercase()] = JSONObject().put("title", source.title).put("authors", JSONArray(source.authors)).put("year", source.year).put("containerTitle", source.containerTitle).put("publisher", source.publisher).put("type", source.type).put("doi", source.doi).put("url", source.url).put("metadataVerified", source.metadataVerified).put("verificationProvider", source.verificationProvider)
+                                                    }
+                                                    root.put("sources", JSONArray(byDoi.values.toList()))
+                                                }
+                                            }
+                                        }
+                                    } else insertResearchSources(selected)
+                                }
                             )
                         }
                         else -> {
@@ -1467,7 +1499,9 @@ private fun OfficeImageEditor(
 @Composable
 private fun OfficeResearchSourcePicker(
     isRussian: Boolean,
-    onInsert: (List<ResearchSourceDto>) -> Unit
+    citationStyle: String,
+    onStyleChange: (String) -> Unit,
+    onInsert: (List<ResearchSourceDto>, Boolean) -> Unit
 ) {
     var sources by remember { mutableStateOf<List<ResearchSourceDto>>(emptyList()) }
     var selectedDois by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -1500,6 +1534,14 @@ private fun OfficeResearchSourcePicker(
             else "Select publications from your library. They will be added to the DOCX bibliography, PPTX reference slides and the XLSX Sources sheet.",
             color = EditorMuted, fontSize = 10.sp, lineHeight = 15.sp
         )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (isRussian) "Стиль цитирования:" else "Citation style:", color = EditorMuted, fontSize = 10.sp)
+            EditorAction(citationStyle.uppercase()) {
+                val styles = listOf("apa", "mla", "chicago", "numeric")
+                onStyleChange(styles[(styles.indexOf(citationStyle).coerceAtLeast(0) + 1) % styles.size])
+            }
+            Text(if (isRussian) "Нажмите на абзац во вкладке «Документ», чтобы выбрать место для цитаты." else "Tap a paragraph in the Document tab to choose where to insert a citation.", color = EditorMuted, fontSize = 9.sp)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             EditorAction(if (isRussian) "Обновить" else "Refresh") { scope.launch { reload() } }
             Text(
@@ -1544,12 +1586,20 @@ private fun OfficeResearchSourcePicker(
             }
         }
         Button(
-            onClick = { onInsert(sources.filter { it.doi in selectedDois }) },
+            onClick = { onInsert(sources.filter { it.doi in selectedDois }, false) },
             enabled = selectedDois.isNotEmpty() && !loading,
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = EditorAccent, contentColor = Color(0xFF21152F))
         ) {
-            Text(if (isRussian) "Вставить выбранные источники" else "Insert selected sources", fontWeight = FontWeight.Bold)
+            Text(if (isRussian) "Добавить в библиографию" else "Add to bibliography", fontWeight = FontWeight.Bold)
+        }
+        Button(
+            onClick = { onInsert(sources.filter { it.doi in selectedDois }, true) },
+            enabled = selectedDois.isNotEmpty() && !loading,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = EditorPanel, contentColor = EditorText)
+        ) {
+            Text(if (isRussian) "Вставить цитату в выбранный абзац" else "Insert citation into selected paragraph", fontWeight = FontWeight.Bold)
         }
     }
 }
