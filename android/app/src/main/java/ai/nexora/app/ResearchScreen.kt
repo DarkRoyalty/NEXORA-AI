@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -54,8 +56,14 @@ fun ResearchScreen(isRussian: Boolean) {
     var isSearching by remember { mutableStateOf(false) }
     var savingDoi by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
+    var libraryFilter by rememberSaveable { mutableStateOf("") }
+    var collectionDraft by rememberSaveable { mutableStateOf("") }
+    var importText by rememberSaveable { mutableStateOf("") }
+    var isImporting by remember { mutableStateOf(false) }
+    var exportPreview by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(Unit) {
         runCatching { ResearchApi.saved() }.onSuccess { saved = it }
@@ -153,6 +161,96 @@ fun ResearchScreen(isRussian: Boolean) {
         }
         item {
             ResearchSectionTitle(if (isRussian) "МОЯ БИБЛИОТЕКА" else "MY LIBRARY", saved.size.toString())
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = libraryFilter,
+                    onValueChange = { libraryFilter = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(if (isRussian) "Фильтр: автор, год, журнал, название, коллекция" else "Filter: author, year, journal, title, collection", color = ResearchMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ResearchPrimary, unfocusedTextColor = ResearchPrimary, focusedBorderColor = ResearchAccent, unfocusedBorderColor = ResearchStroke, cursorColor = ResearchBright, focusedContainerColor = ResearchPanel, unfocusedContainerColor = ResearchPanel)
+                )
+                OutlinedTextField(
+                    value = collectionDraft,
+                    onValueChange = { collectionDraft = it.take(60) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(if (isRussian) "Коллекция для карточки (например, AI Education)" else "Collection for a card (e.g. AI Education)", color = ResearchMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ResearchPrimary, unfocusedTextColor = ResearchPrimary, focusedBorderColor = ResearchAccent, unfocusedBorderColor = ResearchStroke, cursorColor = ResearchBright, focusedContainerColor = ResearchPanel, unfocusedContainerColor = ResearchPanel)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val filtered = saved.filter { source ->
+                            val needle = libraryFilter.trim().lowercase()
+                            needle.isBlank() || listOf(source.title, source.authors.joinToString(" "), source.year, source.containerTitle, source.publisher, source.collection, source.doi).any { it.lowercase().contains(needle) }
+                        }
+                        val bib = filtered.joinToString("\n\n") { source ->
+                            val key = source.doi.substringAfterLast('/').replace(Regex("[^A-Za-z0-9]"), "").take(24).ifBlank { "source" }
+                            val authors = source.authors.joinToString(" and ")
+                            "@article{$key,\n  author = {$authors},\n  title = {\${source.title}},\n  journal = {\${source.containerTitle}},\n  year = {\${source.year}},\n  doi = {\${source.doi}}\n}"
+                        }
+                        clipboard.setText(AnnotatedString(bib))
+                        exportPreview = bib
+                        message = if (isRussian) "BibTeX скопирован (\${filtered.size})." else "BibTeX copied (\${filtered.size})."
+                    }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchAccent, contentColor = Color(0xFF21152F))) { Text("BibTeX") }
+                    Button(onClick = {
+                        val filtered = saved.filter { source ->
+                            val needle = libraryFilter.trim().lowercase()
+                            needle.isBlank() || listOf(source.title, source.authors.joinToString(" "), source.year, source.containerTitle, source.publisher, source.collection, source.doi).any { it.lowercase().contains(needle) }
+                        }
+                        val ris = filtered.joinToString("\n\n") { source ->
+                            buildString {
+                                append("TY  - JOUR\n")
+                                source.authors.forEach { append("AU  - $it\n") }
+                                append("TI  - \${source.title}\n")
+                                if (source.containerTitle.isNotBlank()) append("JO  - \${source.containerTitle}\n")
+                                if (source.year.isNotBlank()) append("PY  - \${source.year}\n")
+                                append("DO  - \${source.doi}\nUR  - \${source.url}\nER  -")
+                            }
+                        }
+                        clipboard.setText(AnnotatedString(ris))
+                        exportPreview = ris
+                        message = if (isRussian) "RIS скопирован (\${filtered.size})." else "RIS copied (\${filtered.size})."
+                    }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) { Text("RIS") }
+                }
+                OutlinedTextField(
+                    value = importText,
+                    onValueChange = { importText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 5,
+                    placeholder = { Text(if (isRussian) "Вставьте BibTeX или RIS. DOI повторно проверяются в Crossref." else "Paste BibTeX or RIS. DOI records are re-verified through Crossref.", color = ResearchMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ResearchPrimary, unfocusedTextColor = ResearchPrimary, focusedBorderColor = ResearchAccent, unfocusedBorderColor = ResearchStroke, cursorColor = ResearchBright, focusedContainerColor = ResearchPanel, unfocusedContainerColor = ResearchPanel)
+                )
+                Button(
+                    onClick = {
+                        val dois = Regex("(?i)(?:doi\\s*=\\s*[{\\"']?|DO\\s+-\\s*|https?://(?:dx\\.)?doi\\.org/)(10\\.\\d{4,9}/[^\\s,}\\";]+)")
+                            .findAll(importText).map { it.groupValues[1].trimEnd('.', ')') }.distinct().take(50).toList()
+                        if (dois.isEmpty()) {
+                            message = if (isRussian) "В импортируемом тексте не найдены DOI." else "No DOI identifiers found in the import text."
+                        } else {
+                            scope.launch {
+                                isImporting = true
+                                var imported = 0
+                                dois.forEach { doi ->
+                                    runCatching { ResearchApi.save(doi) }.onSuccess { source ->
+                                        saved = (saved.filterNot { it.doi == source.doi } + source)
+                                        imported++
+                                    }
+                                }
+                                message = if (isRussian) "Проверено и добавлено: $imported из \${dois.size}. Остальные DOI не удалось подтвердить в Crossref." else "Verified and added: $imported of \${dois.size}. Remaining DOI records could not be confirmed by Crossref."
+                                importText = ""
+                                isImporting = false
+                            }
+                        }
+                    },
+                    enabled = importText.isNotBlank() && !isImporting,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)
+                ) { Text(if (isImporting) (if (isRussian) "Импорт…" else "Importing…") else (if (isRussian) "Импортировать BibTeX / RIS" else "Import BibTeX / RIS")) }
+                if (exportPreview.isNotBlank()) Text(if (isRussian) "Последний экспорт скопирован в буфер обмена." else "Latest export copied to clipboard.", color = ResearchMuted, fontSize = 10.sp)
+                if (message.isNotBlank()) Text(message, color = ResearchBright, fontSize = 11.sp)
+            }
         }
         if (saved.isEmpty()) {
             item {
@@ -166,12 +264,22 @@ fun ResearchScreen(isRussian: Boolean) {
                 }
             }
         } else {
-            items(saved, key = { "saved-${it.doi}" }) { source ->
+            items(saved.filter { source ->
+                val needle = libraryFilter.trim().lowercase()
+                needle.isBlank() || listOf(source.title, source.authors.joinToString(" "), source.year, source.containerTitle, source.publisher, source.collection, source.doi).any { it.lowercase().contains(needle) }
+            }, key = { "saved-\${it.doi}" }) { source ->
                 ResearchSourceCard(
                     source = source,
                     isRussian = isRussian,
-                    actionLabel = if (isRussian) "Открыть DOI ↗" else "Open DOI ↗",
-                    onAction = { runCatching { uriHandler.openUri(source.url) } },
+                    actionLabel = if (collectionDraft.isBlank()) (if (isRussian) "Открыть DOI ↗" else "Open DOI ↗") else (if (isRussian) "В коллекцию: $collectionDraft" else "Add to: $collectionDraft"),
+                    onAction = {
+                        if (collectionDraft.isBlank()) runCatching { uriHandler.openUri(source.url) }
+                        else scope.launch {
+                            runCatching { ResearchApi.setCollection(source.doi, collectionDraft.trim()); saved = ResearchApi.saved() }
+                                .onSuccess { message = if (isRussian) "Коллекция обновлена." else "Collection updated." }
+                                .onFailure { message = it.message ?: "Collection update failed" }
+                        }
+                    },
                     onOpen = { runCatching { uriHandler.openUri(source.url) } }
                 )
             }
