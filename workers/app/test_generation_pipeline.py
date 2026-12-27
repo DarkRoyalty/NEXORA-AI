@@ -1,4 +1,8 @@
+import base64
+import io
 from pathlib import Path
+
+from PIL import Image
 
 from docx import Document
 from openpyxl import load_workbook
@@ -242,3 +246,36 @@ def test_generates_native_editable_powerpoint_table(tmp_path: Path):
     assert str(table.cell(0, 0).text_frame.paragraphs[0].runs[0].font.color.rgb) == "FFFFFF"
     border = table.cell(0, 0)._tc.tcPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}lnL")
     assert border is not None
+
+
+def _test_image_data_uri() -> str:
+    output = io.BytesIO()
+    Image.new("RGB", (640, 420), (120, 70, 180)).save(output, format="JPEG", quality=80)
+    return "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+
+
+def test_embeds_uploaded_images_in_docx_and_pptx(tmp_path: Path):
+    image = _test_image_data_uri()
+    content = {
+        "title": "Visual report",
+        "summary": "Image embedding test",
+        "sections": [{
+            "heading": "Reference image",
+            "body": ["Image should appear after this paragraph."],
+            "image": {"data": image, "alt": "Purple reference", "width": 3.2, "alignment": "center"},
+        }],
+        "slides": [{
+            "title": "Visual slide",
+            "bullets": ["Image stays editable as a picture object."],
+            "image": {"data": image, "alt": "Slide reference", "width": 3.4, "alignment": "right"},
+        }],
+    }
+    generate_artifacts(content=content, formats=["DOCX", "PPTX"], project_name="Visual report", output_dir=tmp_path)
+    document = Document(tmp_path / "Visual-report.docx")
+    assert len(document.inline_shapes) == 1
+    assert round(document.inline_shapes[0].width.inches, 1) == 3.2
+    deck = Presentation(tmp_path / "Visual-report.pptx")
+    slide = deck.slides[1]
+    pictures = [shape for shape in slide.shapes if shape.shape_type == 13]
+    assert len(pictures) == 1
+    assert round(pictures[0].width.inches, 1) == 3.4
