@@ -212,7 +212,7 @@ object OfficeBinaryParser {
         if (paragraphs.length() > 0) {
             val section = JSONObject().put("heading", "Document").put("body", paragraphs)
                 .put("bodyRuns", paragraphRuns)
-            if ((0 until paragraphStyles.length()).any { paragraphStyles.optJSONObject(it)?.length() ?: 0 > 0 }) {
+            if ((0 until paragraphStyles.length()).any { (paragraphStyles.optJSONObject(it)?.length() ?: 0) > 0 }) {
                 section.put("bodyStyles", paragraphStyles)
             }
             sections.put(section)
