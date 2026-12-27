@@ -713,6 +713,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.4f))) {
                     Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(if (isRussian) "Версии проекта" else "Project versions", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(if (isRussian) "Каждая генерация сохраняется отдельно. Предыдущие версии можно сравнить и восстановить." else "Each generation is saved separately. You can compare and restore previous versions.", color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
                         Text((if (isRussian) "Открыта версия " else "Viewing version ") + "v${project.versionNumber}", color = TextPrimary, fontSize = 12.sp)
                         if (versions.isEmpty()) Text(if (isRussian) "Загружаем историю версий..." else "Loading version history...", color = TextMuted, fontSize = 11.sp)
                         versions.forEach { version ->
