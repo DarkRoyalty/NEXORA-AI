@@ -65,6 +65,8 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val Canvas = Color(0xFF0D0B13)
 private val Panel = Color(0xFF171320)
@@ -667,6 +669,9 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
     var previewFile by remember { mutableStateOf<java.io.File?>(null) }
     var previewTitle by remember { mutableStateOf("") }
     var officePreviewOpen by remember { mutableStateOf(false) }
+    var officePreviewContent by remember { mutableStateOf<String?>(null) }
+    var officePreviewTitle by remember { mutableStateOf("") }
+    var officePreviewIsBinary by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var versions by remember { mutableStateOf<List<ProjectVersionDto>>(emptyList()) }
     var revisionBrief by remember { mutableStateOf("") }
@@ -1032,7 +1037,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(if (isRussian) "Просмотр Office-документов" else "Office document preview", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Text(if (isRussian) "Отдельные вкладки для текста, слайдов, таблиц и листов. Формулы отображаются как сохранены, без пересчёта." else "Dedicated views for text, slides, tables and workbook sheets. Formulas are displayed as stored and are not recalculated.", color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
-                            Button(onClick = { officePreviewOpen = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))) {
+                            Button(onClick = { officePreviewContent = project.contentJson; officePreviewTitle = project.name; officePreviewIsBinary = false; officePreviewOpen = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))) {
                                 Text(if (isRussian) "Открыть Office-просмотр" else "Open Office preview", fontWeight = FontWeight.Bold)
                             }
                         }
@@ -1069,16 +1074,29 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                             scope.launch {
                                 downloadMessage = if (isRussian) "Получаем защищённую ссылку..." else "Requesting a protected download link..."
                                 try {
-                                    if (artifact.name.lowercase(Locale.ROOT).endsWith(".pdf")) {
+                                    val extension = artifact.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                                    if (extension == "pdf") {
                                         val file = ProjectApi.downloadArtifact(project.id, index, context.cacheDir)
                                         previewFile?.delete()
                                         previewFile = file
                                         previewTitle = artifact.name
                                         downloadMessage = ""
+                                    } else if (extension in setOf("docx", "pptx", "xlsx")) {
+                                        val file = ProjectApi.downloadArtifact(project.id, index, context.cacheDir)
+                                        try {
+                                            val parsedContent = withContext(Dispatchers.IO) { OfficeBinaryParser.parse(file, artifact.name) }
+                                            officePreviewContent = parsedContent
+                                            officePreviewTitle = artifact.name
+                                            officePreviewIsBinary = true
+                                            officePreviewOpen = true
+                                            downloadMessage = ""
+                                        } finally {
+                                            file.delete()
+                                        }
                                     } else {
                                         val url = ProjectApi.getArtifactDownloadUrl(project.id, index)
                                         uriHandler.openUri(url)
-                                        downloadMessage = if (isRussian) "Для этого формата открыт внешний просмотрщик. Встроенный PDF-просмотр доступен для файлов PDF." else "Opened in the external viewer. In-app preview is currently available for PDF files."
+                                        downloadMessage = if (isRussian) "Этот формат открыт во внешнем приложении." else "This format was opened in an external app."
                                     }
                                 } catch (error: Exception) {
                                     downloadMessage = error.message ?: if (isRussian) "Не удалось получить файл." else "Could not retrieve the file."
@@ -1110,12 +1128,13 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                 Text(if (isRussian) "Обновить проект" else "Refresh project", color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { openProject(project) }.padding(vertical = 8.dp))
             }
         }
-        if (officePreviewOpen && selectedProject?.contentJson != null) {
+        if (officePreviewOpen && officePreviewContent != null) {
             OfficePreviewDialog(
-                contentJson = selectedProject!!.contentJson!!,
-                title = selectedProject!!.name,
+                contentJson = officePreviewContent!!,
+                title = officePreviewTitle,
                 isRussian = isRussian,
-                onDismiss = { officePreviewOpen = false }
+                isBinaryArtifact = officePreviewIsBinary,
+                onDismiss = { officePreviewOpen = false; officePreviewContent = null }
             )
         }
         if (previewFile != null) {
