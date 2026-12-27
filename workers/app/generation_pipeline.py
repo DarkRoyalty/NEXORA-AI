@@ -10,12 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 import openpyxl
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
 from openpyxl.styles import Font, PatternFill
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
+from pptx.enum.text import PP_ALIGN
 from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
@@ -65,6 +67,9 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     "bold": bool(raw_style.get("bold", style.get("bold", False))),
                     "italic": bool(raw_style.get("italic", style.get("italic", False))),
                     "fontSize": max(9, min(24, int(raw_style.get("fontSize", style.get("fontSize", 11)) or 11))),
+                    "textColor": _safe_hex(raw_style.get("textColor"), "24202A"),
+                    "alignment": raw_style.get("alignment") if raw_style.get("alignment") in ("left", "center", "right", "justify") else "left",
+                    "underline": bool(raw_style.get("underline", False)),
                 })
             normal_sections.append({"heading": heading, "body": body_text, "bodyStyles": body_styles})
     normal_slides = []
@@ -81,6 +86,11 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     "textColor": _safe_hex(raw_design.get("textColor"), "24202A"),
                     "titleSize": max(18, min(48, int(raw_design.get("titleSize", 28) or 28))),
                     "bodySize": max(12, min(32, int(raw_design.get("bodySize", 18) or 18))),
+                    "titleItalic": bool(raw_design.get("titleItalic", False)),
+                    "bodyBold": bool(raw_design.get("bodyBold", False)),
+                    "bodyItalic": bool(raw_design.get("bodyItalic", False)),
+                    "titleAlignment": raw_design.get("titleAlignment") if raw_design.get("titleAlignment") in ("left", "center", "right") else "left",
+                    "bodyAlignment": raw_design.get("bodyAlignment") if raw_design.get("bodyAlignment") in ("left", "center", "right") else "left",
                     "layout": raw_design.get("layout") if raw_design.get("layout") in ("title_content", "title_only", "section_header", "blank") else "title_content",
                 },
                 "charts": [
@@ -168,6 +178,14 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                 run.bold = paragraph_style["bold"]
                 run.italic = paragraph_style["italic"]
                 run.font.size = Pt(paragraph_style["fontSize"])
+                run.font.underline = paragraph_style["underline"]
+                run.font.color.rgb = _rgb(paragraph_style["textColor"])
+                paragraph_obj.alignment = {
+                    "left": WD_ALIGN_PARAGRAPH.LEFT,
+                    "center": WD_ALIGN_PARAGRAPH.CENTER,
+                    "right": WD_ALIGN_PARAGRAPH.RIGHT,
+                    "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
+                }[paragraph_style["alignment"]]
         for table_data in data["tables"]:
             doc.add_heading(table_data["name"], level=2)
             matrix = ([table_data["headers"]] if table_data["headers"] else []) + table_data["rows"]
@@ -215,7 +233,13 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     for run in paragraph.runs:
                         run.font.size = Pt(design["titleSize"])
                         run.font.bold = True
+                        run.font.italic = design["titleItalic"]
                         run.font.color.rgb = _rgb(design["titleColor"])
+                    paragraph.alignment = {
+                        "left": PP_ALIGN.LEFT,
+                        "center": PP_ALIGN.CENTER,
+                        "right": PP_ALIGN.RIGHT,
+                    }[design["titleAlignment"]]
             if design["layout"] in ("title_content", "section_header") and len(item["bullets"]) > 0:
                 body_placeholder = next(
                     (placeholder for placeholder in slide.placeholders if placeholder.placeholder_format.idx not in (0,)),
@@ -228,8 +252,15 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                         paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
                         paragraph.text = bullet
                         paragraph.level = 0
+                        paragraph.alignment = {
+                            "left": PP_ALIGN.LEFT,
+                            "center": PP_ALIGN.CENTER,
+                            "right": PP_ALIGN.RIGHT,
+                        }[design["bodyAlignment"]]
                         for run in paragraph.runs:
                             run.font.size = Pt(design["bodySize"])
+                            run.font.bold = design["bodyBold"]
+                            run.font.italic = design["bodyItalic"]
                             run.font.color.rgb = _rgb(design["textColor"])
             for chart_index, chart in enumerate(item["charts"]):
                 categories = chart["categories"]
