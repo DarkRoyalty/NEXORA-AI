@@ -153,6 +153,7 @@ private fun NexoraApp() {
                                 )
                                 1 -> ProjectsScreen(isRussian, onCreate = { creatingProject = true })
                                 2 -> TemplatesScreen(isRussian) { creatingProject = true }
+                                3 -> ResearchScreen(isRussian = isRussian)
                                 else -> ProfileScreen(
                                     isRussian = isRussian,
                                     userEmail = session!!.email,
@@ -181,9 +182,9 @@ private fun BottomNavigation(
     isRussian: Boolean,
     onSelect: (Int) -> Unit
 ) {
-    val labels = if (isRussian) listOf("Главная", "Проекты", "Шаблоны", "Профиль")
-        else listOf("Home", "Projects", "Templates", "Profile")
-    val symbols = listOf("⌂", "▤", "✧", "◉")
+    val labels = if (isRussian) listOf("Главная", "Проекты", "Шаблоны", "Research", "Профиль")
+        else listOf("Home", "Projects", "Templates", "Research", "Profile")
+    val symbols = listOf("⌂", "▤", "✧", "⌕", "◉")
     Surface(color = Color(0xF516121E), shadowElevation = 18.dp) {
         Row(
             modifier = Modifier
