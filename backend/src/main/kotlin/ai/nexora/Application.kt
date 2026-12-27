@@ -12,6 +12,8 @@ import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
@@ -140,7 +142,7 @@ fun main() {
                         return@post
                     }
                     try {
-                        val session = authRepository.register(request.email, request.password)
+                        val session = withContext(Dispatchers.IO) { authRepository.register(request.email, request.password) }
                         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
                         call.respond(
                             HttpStatusCode.Created,
@@ -170,7 +172,7 @@ fun main() {
                         return@post
                     }
                     try {
-                        val session = authRepository.login(request.email, request.password)
+                        val session = withContext(Dispatchers.IO) { authRepository.login(request.email, request.password) }
                         if (session == null) {
                             call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "invalid_credentials"))
                         } else {
@@ -191,7 +193,7 @@ fun main() {
                         return@post
                     }
                     try {
-                        authRepository.logout(token)
+                        withContext(Dispatchers.IO) { authRepository.logout(token) }
                         call.respond(HttpStatusCode.NoContent)
                     } catch (_: Exception) {
                         call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "account_service_unavailable"))
@@ -201,7 +203,7 @@ fun main() {
 
             post("/v1/projects") {
                 val token = call.bearerToken()
-                val user = token?.let { runCatching { authRepository.authenticate(it) }.getOrNull() }
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
                 if (user == null) {
                     call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
                     return@post
