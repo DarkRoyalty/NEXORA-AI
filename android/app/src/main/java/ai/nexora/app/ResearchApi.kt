@@ -15,7 +15,8 @@ data class ResearchSourceDto(
     val doi: String,
     val url: String,
     val metadataVerified: Boolean,
-    val verificationProvider: String
+    val verificationProvider: String,
+    val collection: String = ""
 )
 
 object ResearchApi {
@@ -32,6 +33,11 @@ object ResearchApi {
 
     suspend fun saved(): List<ResearchSourceDto> = withContext(Dispatchers.IO) {
         parseSources(JSONArray(ProjectApi.requestResearch("/v1/research/sources", "GET", null)))
+    }
+
+    suspend fun setCollection(doi: String, collection: String) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("doi", doi).put("collection", collection)
+        ProjectApi.requestResearch("/v1/research/sources/collection", "PUT", payload.toString())
     }
 
     private fun parseSources(array: JSONArray): List<ResearchSourceDto> =
@@ -51,7 +57,8 @@ object ResearchApi {
             doi = item.optString("doi"),
             url = item.optString("url"),
             metadataVerified = item.optBoolean("metadataVerified"),
-            verificationProvider = item.optString("verificationProvider", "Crossref")
+            verificationProvider = item.optString("verificationProvider", "Crossref"),
+            collection = item.optString("collection")
         )
     }
 }
