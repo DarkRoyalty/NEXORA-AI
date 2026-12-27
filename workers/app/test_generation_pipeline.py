@@ -96,3 +96,25 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
     assert workbook["Preserved"]["C2"].value.year == 2026
     assert workbook["Preserved"]["D2"].value == "=SUM(B2:B2)"
     assert (tmp_path / "Edited-project.pdf").stat().st_size > 500
+
+
+
+def test_generates_editable_xlsx_charts(tmp_path: Path):
+    content = {
+        "title": "Chart workbook",
+        "summary": "Workbook with editable chart data.",
+        "sheets": [{
+            "name": "Sales",
+            "rows": [["Month", "Revenue", "Costs"], ["Jan", "10", "4"], ["Feb", "15", "6"], ["Mar", "21", "9"]],
+            "charts": [{
+                "type": "bar", "title": "Revenue by month", "categoryColumn": "A",
+                "valueColumns": ["B", "C"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 4
+            }]
+        }]
+    }
+    generate_artifacts(content=content, formats=["XLSX"], project_name="Chart workbook", output_dir=tmp_path)
+    workbook = load_workbook(tmp_path / "Chart-workbook.xlsx")
+    charts = workbook["Sales"]._charts
+    assert len(charts) == 1
+    assert charts[0].type == "bar"
+    assert len(charts[0].series) == 2
