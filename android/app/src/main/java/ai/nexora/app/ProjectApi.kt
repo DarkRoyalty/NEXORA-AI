@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class ProjectJobDto(
+data class ArtifactDto(val name: String, val downloadUrl: String)\n\ndata class ProjectJobDto(
     val id: String,
     val name: String,
     val status: String,
