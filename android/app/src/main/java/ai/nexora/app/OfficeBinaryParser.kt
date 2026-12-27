@@ -44,7 +44,9 @@ object OfficeBinaryParser {
                 val name = entry.name
                 val safeName = !name.startsWith("/") && !name.split('/').contains("..")
                 val keepXml = !entry.isDirectory && safeName && name.endsWith(".xml", ignoreCase = true)
-                val output = if (keepXml) java.io.ByteArrayOutputStream() else null
+                val mediaExtension = name.substringAfterLast('.', "").lowercase()
+                val keepPptImage = !entry.isDirectory && safeName && name.startsWith("ppt/media/") && mediaExtension in setOf("png", "jpg", "jpeg")
+                val output = if (keepXml || keepPptImage) java.io.ByteArrayOutputStream() else null
                 val buffer = ByteArray(8192)
                 var entryBytes = 0L
                 while (true) {
@@ -54,12 +56,23 @@ object OfficeBinaryParser {
                     totalExpanded += read
                     require(totalExpanded <= MAX_TOTAL_ARCHIVE_BYTES) { "office_archive_expansion_limit" }
                     if (output != null) {
-                        totalXml += read
-                        require(entryBytes <= MAX_ENTRY_BYTES && totalXml <= MAX_TOTAL_XML_BYTES) { "office_xml_expansion_limit" }
+                        if (keepXml) {
+                            totalXml += read
+                            require(entryBytes <= MAX_ENTRY_BYTES && totalXml <= MAX_TOTAL_XML_BYTES) { "office_xml_expansion_limit" }
+                        } else {
+                            require(entryBytes <= 390_000) { "office_embedded_image_too_large" }
+                        }
                         output.write(buffer, 0, read)
                     }
                 }
-                if (output != null) result[name] = output.toString(Charsets.UTF_8.name())
+                if (output != null) {
+                    val bytes = output.toByteArray()
+                    if (keepXml) result[name] = bytes.toString(Charsets.UTF_8)
+                    else {
+                        val mime = if (mediaExtension == "png") "image/png" else "image/jpeg"
+                        result[name] = "data:$mime;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    }
+                }
                 zip.closeEntry()
             }
         }
@@ -261,6 +274,8 @@ object OfficeBinaryParser {
             val paragraphs = extractDrawingParagraphs(slideXml)
             val importedTable = extractDrawingTable(slideXml)
             val slideNumber = name.substringAfter("slide").substringBefore(".")
+            val relsPath = "ppt/slides/_rels/slide${slideNumber}.xml.rels"
+            val importedImage = extractDrawingImage(slideXml, entries[relsPath].orEmpty(), entries)
             val noteXml = entries["ppt/notesSlides/notesSlide${slideNumber}.xml"].orEmpty()
             val notes = extractDrawingParagraphs(noteXml).filterNot { it.matches(Regex("[0-9]+")) }.joinToString("\n")
             val slide = if (paragraphs.isNotEmpty()) {
@@ -271,6 +286,7 @@ object OfficeBinaryParser {
                 JSONObject().put("title", "Slide ${slides.length() + 1}").put("bullets", JSONArray()).put("notes", notes)
             }
             if (importedTable != null) slide.put("table", importedTable)
+            if (importedImage != null) slide.put("image", importedImage)
             slides.put(slide)
         }
         require(slides.length() > 0) { "pptx_slides_not_found" }
@@ -309,6 +325,73 @@ object OfficeBinaryParser {
             p.next()
         }
         return result
+    }
+
+    private fun normalizeRelationshipTarget(baseDirectory: String, target: String): String? {
+        if (target.startsWith("/")) return target.removePrefix("/").takeIf { !it.split('/').contains("..") }
+        val parts = (baseDirectory.trimEnd('/') + "/" + target).split('/')
+        val normalized = ArrayList<String>()
+        for (part in parts) {
+            when (part) {
+                "", "." -> Unit
+                ".." -> if (normalized.isNotEmpty()) normalized.removeAt(normalized.lastIndex) else return null
+                else -> normalized.add(part)
+            }
+        }
+        return normalized.joinToString("/")
+    }
+
+    private fun extractDrawingImage(
+        slideXml: String,
+        relationshipsXml: String,
+        entries: Map<String, String>
+    ): JSONObject? {
+        if (slideXml.isBlank() || relationshipsXml.isBlank()) return null
+        val relationships = parseRelationships(relationshipsXml)
+        var inPicture = false
+        var relationshipId = ""
+        var description = ""
+        var widthInches = 3.5
+        var cropped = false
+        val p = parser(slideXml)
+        while (p.eventType != XmlPullParser.END_DOCUMENT) {
+            when (p.eventType) {
+                XmlPullParser.START_TAG -> when (localName(p)) {
+                    "pic" -> { inPicture = true; relationshipId = ""; description = ""; widthInches = 3.5; cropped = false }
+                    "cNvPr" -> if (inPicture) {
+                        description = p.getAttributeValue(null, "descr")
+                            ?: p.getAttributeValue(null, "name").orEmpty()
+                    }
+                    "blip" -> if (inPicture) {
+                        relationshipId = p.getAttributeValue("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "embed")
+                            ?: p.getAttributeValue(null, "r:embed").orEmpty()
+                    }
+                    "ext" -> if (inPicture) {
+                        val cx = p.getAttributeValue(null, "cx")?.toDoubleOrNull()
+                        if (cx != null && cx > 0) widthInches = (cx / 914400.0).coerceIn(1.5, 4.5)
+                    }
+                    "srcRect" -> if (inPicture) {
+                        cropped = listOf("l", "t", "r", "b").any { (p.getAttributeValue(null, it)?.toIntOrNull() ?: 0) > 0 }
+                    }
+                }
+                XmlPullParser.END_TAG -> if (localName(p) == "pic" && inPicture) {
+                    val target = relationships[relationshipId]
+                    val normalized = target?.let { normalizeRelationshipTarget("ppt/slides", it) }
+                    val data = normalized?.let(entries::get)
+                    if (data != null && data.startsWith("data:image/")) {
+                        return JSONObject()
+                            .put("data", data)
+                            .put("alt", description.take(180))
+                            .put("width", widthInches)
+                            .put("alignment", "center")
+                            .put("crop", cropped)
+                    }
+                    inPicture = false
+                }
+            }
+            p.next()
+        }
+        return null
     }
 
     private fun extractDrawingTable(xml: String): JSONObject? {
