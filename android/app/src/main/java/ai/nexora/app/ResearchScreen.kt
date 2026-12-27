@@ -61,6 +61,8 @@ fun ResearchScreen(isRussian: Boolean) {
     var importText by rememberSaveable { mutableStateOf("") }
     var isImporting by remember { mutableStateOf(false) }
     var exportPreview by remember { mutableStateOf("") }
+    var selectedDois by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var mergeFromDraft by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
@@ -155,7 +157,9 @@ fun ResearchScreen(isRussian: Boolean) {
                             }
                         }
                     },
-                    onOpen = { runCatching { uriHandler.openUri(source.url) } }
+                    onOpen = { runCatching { uriHandler.openUri(source.url) } },
+                    isSelected = source.doi in selectedDois,
+                    onSelect = { selectedDois = if (source.doi in selectedDois) selectedDois - source.doi else selectedDois + source.doi }
                 )
             }
         }
@@ -178,6 +182,51 @@ fun ResearchScreen(isRussian: Boolean) {
                     placeholder = { Text(if (isRussian) "Коллекция для карточки (например, AI Education)" else "Collection for a card (e.g. AI Education)", color = ResearchMuted) },
                     colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ResearchPrimary, unfocusedTextColor = ResearchPrimary, focusedBorderColor = ResearchAccent, unfocusedBorderColor = ResearchStroke, cursorColor = ResearchBright, focusedContainerColor = ResearchPanel, unfocusedContainerColor = ResearchPanel)
                 )
+                OutlinedTextField(
+                    value = mergeFromDraft,
+                    onValueChange = { mergeFromDraft = it.take(600) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(if (isRussian) "Объединить коллекции (через запятую)" else "Merge collections (comma-separated)", color = ResearchMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ResearchPrimary, unfocusedTextColor = ResearchPrimary, focusedBorderColor = ResearchAccent, unfocusedBorderColor = ResearchStroke, cursorColor = ResearchBright, focusedContainerColor = ResearchPanel, unfocusedContainerColor = ResearchPanel)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Button(onClick = {
+                        val names = mergeFromDraft.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                        scope.launch {
+                            runCatching { ResearchApi.mergeCollections(names, collectionDraft.trim()); saved = ResearchApi.saved() }
+                                .onSuccess { message = if (isRussian) "Коллекции объединены." else "Collections merged." }
+                                .onFailure { message = it.message ?: "Merge failed" }
+                        }
+                    }, enabled = mergeFromDraft.isNotBlank() && collectionDraft.isNotBlank(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) {
+                        Text(if (isRussian) "Объединить" else "Merge")
+                    }
+                    Button(onClick = {
+                        scope.launch {
+                            runCatching { ResearchApi.setCollectionBulk(selectedDois.toList(), collectionDraft.trim()); saved = ResearchApi.saved(); selectedDois = emptySet() }
+                                .onSuccess { message = if (isRussian) "Перемещено публикаций: ${it.optInt("updated")}." else "Sources moved: ${it.optInt("updated")}." }
+                                .onFailure { message = it.message ?: "Bulk move failed" }
+                        }
+                    }, enabled = selectedDois.isNotEmpty() && collectionDraft.isNotBlank(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchAccent, contentColor = Color(0xFF21152F))) {
+                        Text(if (isRussian) "Переместить (${selectedDois.size})" else "Move (${selectedDois.size})")
+                    }
+                }
+                Button(onClick = {
+                    scope.launch {
+                        runCatching { ResearchApi.deleteSources(selectedDois.toList()); saved = ResearchApi.saved(); selectedDois = emptySet() }
+                            .onSuccess { message = if (isRussian) "Удалено публикаций: ${it.optLong("deleted")}." else "Sources deleted: ${it.optLong("deleted")}." }
+                            .onFailure { message = it.message ?: "Delete failed" }
+                    }
+                }, enabled = selectedDois.isNotEmpty(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) {
+                    Text(if (isRussian) "Удалить выбранные (${selectedDois.size})" else "Delete selected (${selectedDois.size})")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { selectedDois = saved.filter { source ->
+                        val needle = libraryFilter.trim().lowercase()
+                        needle.isBlank() || listOf(source.title, source.authors.joinToString(" "), source.year, source.containerTitle, source.publisher, source.collection, source.doi).any { it.lowercase().contains(needle) }
+                    }.map { it.doi }.toSet() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) { Text(if (isRussian) "Выбрать видимые" else "Select visible") }
+                    Button(onClick = { selectedDois = emptySet() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) { Text(if (isRussian) "Снять выбор" else "Clear selection") }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         val filtered = saved.filter { source ->
@@ -309,7 +358,9 @@ private fun ResearchSourceCard(
     isRussian: Boolean,
     actionLabel: String,
     onAction: () -> Unit,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    isSelected: Boolean = false,
+    onSelect: () -> Unit = {}
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = ResearchPanel),
@@ -330,6 +381,7 @@ private fun ResearchSourceCard(
             if (source.collection.isNotBlank()) Text("• ${source.collection}", color = ResearchBright, fontSize = 9.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (isSelected) (if (isRussian) "✓ Выбрано" else "✓ Selected") else (if (isRussian) "Выбрать" else "Select"), color = ResearchBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onSelect() }.padding(vertical = 3.dp))
                 Text(actionLabel, color = ResearchBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onAction() }.padding(vertical = 3.dp))
                 Spacer(Modifier.weight(1f))
                 Text(if (source.metadataVerified) "✓ ${source.verificationProvider}" else source.verificationProvider, color = ResearchMuted, fontSize = 10.sp)
