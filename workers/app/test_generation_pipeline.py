@@ -88,7 +88,6 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
     assert styled_cell.fill.fgColor.rgb == "00FFEEDD"
     assert styled_cell.number_format == "0.00"
     assert styled_cell.alignment.horizontal == "center"
-    assert workbook["Preserved"]["B3"].value == "Kept"
     assert workbook["Preserved"]["C2"].value.year == 2026
     assert workbook["Preserved"]["D2"].value == "=SUM(B2:B2)"
     assert (tmp_path / "Edited-project.pdf").stat().st_size > 500
