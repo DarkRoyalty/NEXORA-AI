@@ -1,3 +1,6 @@
+from fastapi import HTTPException
+
+import app.main as worker_main
 from app.main import health, process_project_message
 
 
@@ -40,3 +43,36 @@ def test_configured_provider_does_not_claim_generation_is_ready(monkeypatch):
         "ready_to_generate",
         "Request validated. Starting AI content generation.",
     )
+
+
+
+def test_artifact_signing_requires_internal_token(monkeypatch):
+    from app.main import SignArtifactRequest, sign_artifact
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-secret")
+    monkeypatch.setattr(worker_main, "create_download_url", lambda key, expires_in=300: "https://files.example/signed")
+    result = sign_artifact(
+        SignArtifactRequest(key="projects/123/report.pdf"),
+        x_internal_token="test-internal-secret",
+    )
+    assert result["downloadUrl"] == "https://files.example/signed"
+
+    try:
+        sign_artifact(SignArtifactRequest(key="projects/123/report.pdf"), x_internal_token="wrong")
+        assert False, "invalid internal token must be rejected"
+    except HTTPException as error:
+        assert error.status_code == 401
+
+
+def test_artifact_signing_rejects_keys_outside_project_prefix(monkeypatch):
+    from app.main import SignArtifactRequest, sign_artifact
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-secret")
+    try:
+        sign_artifact(
+            SignArtifactRequest(key="private/other-user/report.pdf"),
+            x_internal_token="test-internal-secret",
+        )
+        assert False, "invalid artifact key must be rejected"
+    except HTTPException as error:
+        assert error.status_code == 400
