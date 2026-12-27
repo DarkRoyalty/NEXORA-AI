@@ -116,5 +116,5 @@ def test_generates_editable_xlsx_charts(tmp_path: Path):
     workbook = load_workbook(tmp_path / "Chart-workbook.xlsx")
     charts = workbook["Sales"]._charts
     assert len(charts) == 1
-    assert charts[0].type == "bar"
+    assert charts[0].type == "col"  # openpyxl stores vertical bar charts as column charts
     assert len(charts[0].series) == 2
