@@ -79,7 +79,7 @@ Returns the latest project details, including the brief, status, formats, artifa
 
 ### POST /projects/{id}/versions
 
-Creates a new immutable version of an existing project. Request JSON contains `description` (10–12,000 characters) and `formats` (one or more supported output formats). The project name and owner are inherited from the project. The response is HTTP 202 with a new version job ID, `rootProjectId`, `versionNumber` and `sourceVersionId`. The previous version is not overwritten. New versions are limited to five creation requests per minute per client address.
+Creates a new immutable version of an existing project. Request JSON contains `description` (10–12,000 characters), `formats` (one or more supported output formats), and optional `editedContent` (a JSON object with string `title` and `summary`, optional `sections`, `slides` and `sheets`; maximum 250 KB). When `editedContent` is supplied, the worker validates and rebuilds files directly from that content without calling the AI provider. Otherwise, it generates a revised document using the prior version as context. The project name and owner are inherited from the project. The response is HTTP 202 with a new version job ID, `rootProjectId`, `versionNumber` and `sourceVersionId`. The previous version is not overwritten. The Android editor currently supports title, summary and report text; existing presentation slides and spreadsheet sheets are preserved but are not directly editable in the app yet. New versions are limited to five creation requests per minute per client address.
 
 ### GET /projects/{id}/versions
 
