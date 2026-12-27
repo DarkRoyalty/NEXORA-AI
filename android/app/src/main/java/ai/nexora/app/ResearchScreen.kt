@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -63,6 +64,7 @@ fun ResearchScreen(isRussian: Boolean) {
     var exportPreview by remember { mutableStateOf("") }
     var selectedDois by remember { mutableStateOf<Set<String>>(emptySet()) }
     var mergeFromDraft by rememberSaveable { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
@@ -209,13 +211,7 @@ fun ResearchScreen(isRussian: Boolean) {
                         Text(if (isRussian) "Переместить (${selectedDois.size})" else "Move (${selectedDois.size})")
                     }
                 }
-                Button(onClick = {
-                    scope.launch {
-                        runCatching { ResearchApi.deleteSources(selectedDois.toList()); saved = ResearchApi.saved(); selectedDois = emptySet() }
-                            .onSuccess { message = if (isRussian) "Выбранные публикации удалены." else "Selected sources deleted." }
-                            .onFailure { message = it.message ?: "Delete failed" }
-                    }
-                }, enabled = selectedDois.isNotEmpty(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) {
+                Button(onClick = { confirmDelete = true }, enabled = selectedDois.isNotEmpty(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) {
                     Text(if (isRussian) "Удалить выбранные (${selectedDois.size})" else "Delete selected (${selectedDois.size})")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -341,6 +337,26 @@ fun ResearchScreen(isRussian: Boolean) {
                 modifier = Modifier.padding(top = 5.dp)
             )
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (isRussian) "Удалить публикации?" else "Delete publications?") },
+            text = { Text(if (isRussian) "Будет удалено выбранных записей: ${selectedDois.size}. Это действие нельзя отменить." else "The selected ${selectedDois.size} records will be removed. This cannot be undone.") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        runCatching { ResearchApi.deleteSources(selectedDois.toList()); saved = ResearchApi.saved(); selectedDois = emptySet() }
+                            .onSuccess { message = if (isRussian) "Выбранные публикации удалены." else "Selected sources deleted." }
+                            .onFailure { message = it.message ?: "Delete failed" }
+                    }
+                }) { Text(if (isRussian) "Удалить" else "Delete") }
+            },
+            dismissButton = {
+                Button(onClick = { confirmDelete = false }) { Text(if (isRussian) "Отмена" else "Cancel") }
+            }
+        )
     }
 }
 
