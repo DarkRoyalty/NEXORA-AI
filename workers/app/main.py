@@ -145,6 +145,31 @@ def _validate_edited_content(content: object) -> dict:
         for size_key, minimum, maximum in (("titleSize", 18, 48), ("bodySize", 12, 32)):
             if size_key in design and (isinstance(design[size_key], bool) or not isinstance(design[size_key], int) or not minimum <= design[size_key] <= maximum):
                 raise ValueError(f"Edited slide {size_key} is invalid")
+        if "layout" in design and design["layout"] not in ("title_content", "title_only", "section_header", "blank"):
+            raise ValueError("Edited slide layout is invalid")
+        charts = slide.get("charts", [])
+        if not isinstance(charts, list) or len(charts) > 4:
+            raise ValueError("Edited slide charts are invalid")
+        for chart in charts:
+            if not isinstance(chart, dict) or chart.get("type", "bar") not in ("bar", "line", "pie"):
+                raise ValueError("Edited slide chart type is invalid")
+            require_text(chart.get("title", "Chart"), f"slides[{index}].chart.title", 120)
+            categories = chart.get("categories", [])
+            series = chart.get("series", [])
+            if not isinstance(categories, list) or not 1 <= len(categories) <= 20 or not isinstance(series, list) or not 1 <= len(series) <= 6:
+                raise ValueError("Edited slide chart dimensions are invalid")
+            for category in categories:
+                require_text(category, f"slides[{index}].chart.categories", 80)
+            for entry in series:
+                if not isinstance(entry, dict):
+                    raise ValueError("Edited slide chart series is invalid")
+                require_text(entry.get("name", "Series"), f"slides[{index}].chart.series.name", 80)
+                values = entry.get("values", [])
+                if not isinstance(values, list) or len(values) != len(categories) or any(
+                    isinstance(value, bool) or not isinstance(value, (int, float)) or not __import__("math").isfinite(value)
+                    for value in values
+                ):
+                    raise ValueError("Edited slide chart values are invalid")
 
     for index, table in enumerate(content.get("tables", [])):
         if not isinstance(table, dict):
