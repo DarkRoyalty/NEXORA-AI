@@ -108,3 +108,16 @@ def test_newer_completed_version_wins_current_pointer(monkeypatch):
     assert worker_main._mark_current_version("root-123", "version-3", 3) is True
     assert calls[0][0] == 1
     assert calls[0][1] == ("nexora:project:root-123", "3", "version-3")
+
+
+
+def test_revision_context_prefers_immutable_source_content():
+    context = worker_main._build_revision_context('{"title":"Previous"}', '{"title":"Preview"}')
+    assert "Existing project version content to revise" in context
+    assert '"Previous"' in context
+
+
+def test_revision_context_falls_back_to_preview():
+    context = worker_main._build_revision_context(None, '{"title":"Preview"}')
+    assert "Existing project version preview" in context
+    assert "Preview" in context
