@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 
 private val EditorBackground = Color(0xFF171320)
 private val EditorPanel = Color(0xFF241D30)
@@ -1525,7 +1526,7 @@ private fun OfficeResearchSourcePicker(
             val selected = source.doi in selectedDois
             Card(
                 modifier = Modifier.fillMaxWidth().clickable {
-                    selectedDois = if (selected) selectedDois - source.doi else selectedDois + source.doi
+                    selectedDois = if (selected) selectedDois - source.doi else if (selectedDois.size < 100) selectedDois + source.doi else selectedDois
                 },
                 colors = CardDefaults.cardColors(containerColor = if (selected) EditorPanel.copy(alpha = 0.95f) else EditorBackground),
                 shape = RoundedCornerShape(12.dp),
