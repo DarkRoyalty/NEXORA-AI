@@ -49,6 +49,7 @@ object OfficeBinaryParser {
                 val output = if (keepXml || keepPptImage) java.io.ByteArrayOutputStream() else null
                 val buffer = ByteArray(8192)
                 var entryBytes = 0L
+                var mediaTooLarge = false
                 while (true) {
                     val read = zip.read(buffer)
                     if (read < 0) break
@@ -59,13 +60,14 @@ object OfficeBinaryParser {
                         if (keepXml) {
                             totalXml += read
                             require(entryBytes <= MAX_ENTRY_BYTES && totalXml <= MAX_TOTAL_XML_BYTES) { "office_xml_expansion_limit" }
+                        } else if (entryBytes <= 390_000) {
+                            output.write(buffer, 0, read)
                         } else {
-                            require(entryBytes <= 390_000) { "office_embedded_image_too_large" }
+                            mediaTooLarge = true
                         }
-                        output.write(buffer, 0, read)
                     }
                 }
-                if (output != null) {
+                if (output != null && !mediaTooLarge) {
                     val bytes = output.toByteArray()
                     if (keepXml) result[name] = bytes.toString(Charsets.UTF_8)
                     else {
