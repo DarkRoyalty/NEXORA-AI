@@ -642,98 +642,130 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
 @Composable
 private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
     var projects by remember { mutableStateOf<List<ProjectJobDto>>(emptyList()) }
+    var selectedProject by remember { mutableStateOf<ProjectJobDto?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var isDetailLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
+    var detailError by remember { mutableStateOf("") }
+    var downloadMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
 
     val loadProjects: suspend () -> Unit = {
         isLoading = true
         errorMessage = ""
-        try {
-            projects = ProjectApi.listProjects()
-        } catch (error: Exception) {
-            errorMessage = error.message ?: if (isRussian) "Не удалось загрузить проекты." else "Could not load projects."
-        } finally {
-            isLoading = false
-        }
+        try { projects = ProjectApi.listProjects() }
+        catch (error: Exception) { errorMessage = error.message ?: if (isRussian) "Не удалось загрузить проекты." else "Could not load projects." }
+        finally { isLoading = false }
     }
     LaunchedEffect(Unit) { loadProjects() }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (isRussian) "Мои проекты" else "My projects", color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Text(if (isRussian) "Все ваши рабочие материалы в одном месте." else "All your work in one place.", color = TextMuted, fontSize = 13.sp)
-                }
-                Text(
-                    if (isRussian) "Обновить" else "Refresh",
-                    color = AccentBright,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { scope.launch { loadProjects() } }.padding(8.dp)
-                )
-            }
+    val openProject: (ProjectJobDto) -> Unit = { project ->
+        selectedProject = project
+        isDetailLoading = true
+        detailError = ""
+        downloadMessage = ""
+        scope.launch {
+            try { selectedProject = ProjectApi.getProject(project.id) }
+            catch (error: Exception) { detailError = error.message ?: if (isRussian) "Не удалось обновить проект." else "Could not refresh project." }
+            finally { isDetailLoading = false }
         }
-        if (isLoading) {
+    }
+
+    val project = selectedProject
+    if (project != null) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             item {
-                Text(if (isRussian) "Загружаем проекты..." else "Loading projects...", color = TextMuted, modifier = Modifier.padding(vertical = 28.dp))
+                Text(if (isRussian) "←  Все проекты" else "←  All projects", color = AccentBright, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { selectedProject = null }.padding(vertical = 6.dp))
+                Text(project.name, color = TextPrimary, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text((if (isRussian) "Статус: " else "Status: ") + project.status, color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                if (project.createdAt.isNotBlank()) Text(project.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 10.sp)
             }
-        } else if (errorMessage.isNotBlank()) {
+            if (isDetailLoading) item { Text(if (isRussian) "Обновляем данные проекта..." else "Refreshing project details...", color = TextMuted, fontSize = 12.sp) }
+            if (detailError.isNotBlank()) item { Text(detailError, color = AccentBright, fontSize = 12.sp) }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (isRussian) "Не удалось загрузить список" else "Could not load your library", color = TextPrimary, fontWeight = FontWeight.Bold)
-                        Text(errorMessage, color = TextMuted, fontSize = 12.sp)
-                        Text(if (isRussian) "Повторить" else "Try again", color = AccentBright, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { scope.launch { loadProjects() } }.padding(vertical = 4.dp))
+                    Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text(if (isRussian) "Описание задачи" else "Project brief", color = AccentBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(project.description.ifBlank { if (isRussian) "Описание не указано." else "No description provided." }, color = TextPrimary, fontSize = 13.sp, lineHeight = 19.sp)
+                        if (project.formats.isNotEmpty()) Text((if (isRussian) "Форматы: " else "Formats: ") + project.formats.joinToString(" · "), color = TextMuted, fontSize = 11.sp)
+                        if (project.message.isNotBlank()) Text(project.message, color = TextMuted, fontSize = 12.sp, lineHeight = 17.sp)
                     }
                 }
             }
-        } else if (projects.isEmpty()) {
-            item {
-                EmptyState(
-                    if (isRussian) "Проектов пока нет" else "No projects yet",
-                    if (isRussian) "Создайте первый проект — здесь появятся его статус и готовые файлы." else "Create your first project. Its status and generated files will appear here.",
-                    if (isRussian) "Создать проект" else "Create project",
-                    onClick = onCreate
-                )
+            item { Text(if (isRussian) "Готовые файлы" else "Generated files", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+            if (project.artifacts.isEmpty()) {
+                item { Text(if (isRussian) "Файлы появятся здесь после завершения генерации." else "Files will appear here when generation is complete.", color = TextMuted, fontSize = 12.sp) }
+            } else {
+                items(project.artifacts.size) { index ->
+                    val artifact = project.artifacts[index]
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+                        Row(Modifier.fillMaxWidth().clickable {
+                            scope.launch {
+                                downloadMessage = if (isRussian) "Получаем защищённую ссылку..." else "Requesting a protected download link..."
+                                try {
+                                    val url = ProjectApi.getArtifactDownloadUrl(project.id, index)
+                                    uriHandler.openUri(url)
+                                    downloadMessage = ""
+                                } catch (error: Exception) {
+                                    downloadMessage = error.message ?: if (isRussian) "Не удалось получить файл." else "Could not retrieve the file."
+                                }
+                            }
+                        }.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("↓", color = AccentBright, fontSize = 20.sp)
+                            Text(artifact.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(if (isRussian) "Скачать" else "Download", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
-        } else {
-            items(projects, key = { it.id }) { project ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Panel),
-                    shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(project.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            (if (isRussian) "Статус: " else "Status: ") + project.status,
-                            color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                        )
-                        if (project.formats.isNotEmpty()) {
-                            Text(project.formats.joinToString(" · "), color = TextMuted, fontSize = 11.sp)
+            if (downloadMessage.isNotBlank()) item { Text(downloadMessage, color = AccentBright, fontSize = 12.sp) }
+            item {
+                Text(if (isRussian) "Обновить проект" else "Refresh project", color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { openProject(project) }.padding(vertical = 8.dp))
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (isRussian) "Мои проекты" else "My projects", color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Text(if (isRussian) "Все ваши рабочие материалы в одном месте." else "All your work in one place.", color = TextMuted, fontSize = 13.sp)
+                    }
+                    Text(if (isRussian) "Обновить" else "Refresh", color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { scope.launch { loadProjects() } }.padding(8.dp))
+                }
+            }
+            if (isLoading) {
+                item { Text(if (isRussian) "Загружаем проекты..." else "Loading projects...", color = TextMuted, modifier = Modifier.padding(vertical = 28.dp)) }
+            } else if (errorMessage.isNotBlank()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(if (isRussian) "Не удалось загрузить список" else "Could not load your library", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Text(errorMessage, color = TextMuted, fontSize = 12.sp)
+                            Text(if (isRussian) "Повторить" else "Try again", color = AccentBright, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { scope.launch { loadProjects() } }.padding(vertical = 4.dp))
                         }
-                        if (project.message.isNotBlank()) {
-                            Text(project.message, color = TextMuted, fontSize = 12.sp, lineHeight = 17.sp)
-                        }
-                        if (project.createdAt.isNotBlank()) {
-                            Text(project.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 10.sp)
-                        }
-                        project.artifacts.forEach { artifact ->
-                            Text(
-                                "↓  ${artifact.name}",
-                                color = AccentBright,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { runCatching { uriHandler.openUri(artifact.downloadUrl) } }.padding(vertical = 3.dp)
-                            )
+                    }
+                }
+            } else if (projects.isEmpty()) {
+                item { EmptyState(if (isRussian) "Проектов пока нет" else "No projects yet", if (isRussian) "Создайте первый проект — здесь появятся его статус и готовые файлы." else "Create your first project. Its status and generated files will appear here.", if (isRussian) "Создать проект" else "Create project", onClick = onCreate) }
+            } else {
+                items(projects, key = { it.id }) { item ->
+                    Card(modifier = Modifier.clickable { openProject(item) }, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+                        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(item.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text((if (isRussian) "Статус: " else "Status: ") + item.status, color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            if (item.formats.isNotEmpty()) Text(item.formats.joinToString(" · "), color = TextMuted, fontSize = 11.sp)
+                            if (item.message.isNotBlank()) Text(item.message, color = TextMuted, fontSize = 12.sp, lineHeight = 17.sp)
+                            Text(if (isRussian) "Открыть проект  →" else "Open project  →", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -741,7 +773,6 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
         }
     }
 }
-
 @Composable
 private fun TemplatesScreen(isRussian: Boolean, onCreate: () -> Unit) {
     val templates = if (isRussian) listOf(
