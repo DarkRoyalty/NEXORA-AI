@@ -3,11 +3,13 @@ package ai.nexora.app
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -299,19 +301,88 @@ fun OfficeEditorDialog(
                                     }
                                     EditorField(if (isRussian) "Имя листа" else "Sheet name", sheet.optString("name"), { value -> updateObjectArray("sheets", index) { it.put("name", value.take(31)) } })
                                     val rows = sheet.optJSONArray("rows") ?: JSONArray()
-                                    EditorField(if (isRussian) "Сетка ячеек — Tab между ячейками, новая строка для следующей строки" else "Cell grid — Tab between cells, new line for each row", (0 until rows.length()).joinToString("\n") { rowIndex ->
-                                        val row = rows.optJSONArray(rowIndex) ?: JSONArray()
-                                        (0 until row.length()).joinToString("\t") { row.optString(it) }
-                                    }, { value ->
-                                        val list = JSONArray()
-                                        value.lines().take(500).forEach { line ->
-                                            val row = JSONArray()
-                                            line.split('\t').take(60).forEach { row.put(it) }
-                                            list.put(row)
+                                    var selectedCell by remember(index) { mutableStateOf("A1") }
+                                    val selectedColumn = selectedCell.takeWhile { it.isLetter() }.fold(0) { acc, ch -> acc * 26 + (ch.uppercaseChar() - 'A' + 1) } - 1
+                                    val selectedRow = selectedCell.dropWhile { it.isLetter() }.toIntOrNull()?.minus(1) ?: 0
+                                    val selectedValue = rows.optJSONArray(selectedRow)?.optString(selectedColumn).orEmpty()
+                                    Text(if (isRussian) "Таблица — нажмите ячейку, чтобы изменить её" else "Spreadsheet — tap a cell to edit it", color = EditorAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        (0 until 8).forEach { col ->
+                                            val letter = ('A'.code + col).toChar().toString()
+                                            Surface(color = EditorPanel, shape = RoundedCornerShape(6.dp), modifier = Modifier.width(72.dp).height(28.dp)) {
+                                                Box(contentAlignment = Alignment.Center) { Text(letter, color = EditorMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                            }
                                         }
-                                        updateObjectArray("sheets", index) { it.put("rows", list) }
-                                    }, height = 220)
-                                    Text(if (isRussian) "Формулы, начинающиеся с =, сохраняются в ячейках. Их пересчёт выполняется в Excel." else "Formulas beginning with = are preserved in cells. Excel performs formula calculation.", color = EditorMuted, fontSize = 9.sp)
+                                    }
+                                    (0 until maxOf(rows.length(), 8).coerceAtMost(12)).forEach { rowIndex ->
+                                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            val row = rows.optJSONArray(rowIndex) ?: JSONArray()
+                                            (0 until 8).forEach { col ->
+                                                val address = ('A'.code + col).toChar().toString() + (rowIndex + 1)
+                                                val value = row.optString(col)
+                                                val selected = selectedCell == address
+                                                Surface(
+                                                    color = if (selected) EditorAccent.copy(alpha = 0.24f) else EditorPanel,
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier.width(72.dp).height(38.dp).clickable { selectedCell = address }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                                        Text(value.ifBlank { " " }, color = EditorText, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        EditorAction(if (isRussian) "+ Строка" else "+ Row") {
+                                            val updated = JSONArray()
+                                            for (r in 0 until rows.length()) updated.put(rows.optJSONArray(r) ?: JSONArray())
+                                            updated.put(JSONArray())
+                                            updateObjectArray("sheets", index) { it.put("rows", updated) }
+                                        }
+                                        EditorAction(if (isRussian) "+ Столбец" else "+ Column") {
+                                            val updated = JSONArray()
+                                            for (r in 0 until rows.length()) {
+                                                val oldRow = rows.optJSONArray(r) ?: JSONArray()
+                                                val newRow = JSONArray()
+                                                for (col in 0 until oldRow.length()) newRow.put(oldRow.opt(col))
+                                                newRow.put("")
+                                                updated.put(newRow)
+                                            }
+                                            if (updated.length() == 0) updated.put(JSONArray().put(""))
+                                            updateObjectArray("sheets", index) { it.put("rows", updated) }
+                                        }
+                                    }
+                                    Text(if (isRussian) "Выбрана ячейка $selectedCell" else "Selected cell $selectedCell", color = EditorMuted, fontSize = 9.sp)
+                                    EditorField(if (isRussian) "Значение ячейки" else "Cell value", selectedValue, { value ->
+                                        val updated = JSONArray()
+                                        for (r in 0 until maxOf(rows.length(), selectedRow + 1)) {
+                                            val oldRow = rows.optJSONArray(r) ?: JSONArray()
+                                            val newRow = JSONArray()
+                                            for (col in 0 until maxOf(oldRow.length(), selectedColumn + 1)) {
+                                                newRow.put(if (r == selectedRow && col == selectedColumn) value else oldRow.opt(col).let { if (it == null || it == JSONObject.NULL) "" else it })
+                                            }
+                                            updated.put(newRow)
+                                        }
+                                        updateObjectArray("sheets", index) { it.put("rows", updated) }
+                                    }, height = 76)
+                                    Text(if (isRussian) "Формулы, начинающиеся с =, сохраняются; пересчёт выполняет Excel. Для больших диапазонов можно вставить данные через TSV ниже." else "Formulas beginning with = are preserved; Excel recalculates them. For larger ranges, paste TSV below.", color = EditorMuted, fontSize = 9.sp)
+                                    var tsvExpanded by remember(index) { mutableStateOf(false) }
+                                    EditorAction(if (tsvExpanded) (if (isRussian) "Скрыть TSV" else "Hide TSV") else (if (isRussian) "Импорт / вставка TSV" else "Import / paste TSV")) { tsvExpanded = !tsvExpanded }
+                                    if (tsvExpanded) {
+                                        EditorField(if (isRussian) "Данные TSV" else "TSV data", (0 until rows.length()).joinToString("\n") { rowIndex ->
+                                            val row = rows.optJSONArray(rowIndex) ?: JSONArray()
+                                            (0 until row.length()).joinToString("\t") { row.optString(it) }
+                                        }, { value ->
+                                            val list = JSONArray()
+                                            value.lines().take(500).forEach { line ->
+                                                val newRow = JSONArray()
+                                                line.split('\t').take(60).forEach { newRow.put(it) }
+                                                list.put(newRow)
+                                            }
+                                            updateObjectArray("sheets", index) { it.put("rows", list) }
+                                        }, height = 180)
+                                    }
                                     var styleCell by remember(index) { mutableStateOf("A1") }
                                     val cellStyles = sheet.optJSONArray("cellStyles") ?: JSONArray()
                                     val activeCellStyle = (0 until cellStyles.length()).mapNotNull { cellStyles.optJSONObject(it) }.firstOrNull { it.optString("cell").equals(styleCell.trim(), ignoreCase = true) } ?: JSONObject()
