@@ -507,7 +507,8 @@ fun OfficeEditorDialog(
                                     Column(Modifier.fillMaxWidth().padding(4.dp).background(previewBackground, RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                         Text(if (isRussian) "Предпросмотр слайда" else "Slide preview", color = previewTitleColor, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
                                         Text(slide.optString("title"), color = previewTitleColor, fontSize = (titleSize / 2).coerceIn(10, 22).sp, fontWeight = FontWeight.Bold, fontStyle = if (titleItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal, textAlign = when (titleAlignment) { "center" -> androidx.compose.ui.text.style.TextAlign.Center; "right" -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Start }, modifier = Modifier.fillMaxWidth())
-                                        bullets.take(3).forEach { bullet ->
+                                        (0 until minOf(3, bullets.length())).forEach { bulletIndex ->
+                                            val bullet = bullets.optString(bulletIndex)
                                             Text("• $bullet", color = previewTextColor, fontSize = (bodySize / 2).coerceIn(8, 16).sp, fontWeight = if (bodyBold) FontWeight.Bold else FontWeight.Normal, fontStyle = if (bodyItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal, textAlign = when (bodyAlignment) { "center" -> androidx.compose.ui.text.style.TextAlign.Center; "right" -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Start }, modifier = Modifier.fillMaxWidth())
                                         }
                                     }
