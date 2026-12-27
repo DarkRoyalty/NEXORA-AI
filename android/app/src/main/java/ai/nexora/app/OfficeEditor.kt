@@ -99,6 +99,29 @@ fun OfficeEditorDialog(
             root.put("sections", sectionArray)
         }
     }
+    fun updateSlideDesign(slideIndex: Int, styleKey: String, value: Any) {
+        updateObjectArray("slides", slideIndex) { slide ->
+            val design = slide.optJSONObject("design") ?: JSONObject()
+            design.put(styleKey, value)
+            slide.put("design", design)
+        }
+    }
+    fun updateCellStyle(sheetIndex: Int, cellRef: String, styleKey: String, value: Any) {
+        updateObjectArray("sheets", sheetIndex) { sheet ->
+            val styles = sheet.optJSONArray("cellStyles") ?: JSONArray()
+            var found = -1
+            for (i in 0 until styles.length()) {
+                if (styles.optJSONObject(i)?.optString("cell")?.equals(cellRef.trim().uppercase()) == true) {
+                    found = i
+                    break
+                }
+            }
+            val cellStyle = if (found >= 0) styles.optJSONObject(found) ?: JSONObject() else JSONObject().put("cell", cellRef.trim().uppercase())
+            cellStyle.put(styleKey, value)
+            if (found >= 0) styles.put(found, cellStyle) else styles.put(cellStyle)
+            sheet.put("cellStyles", styles)
+        }
+    }
     fun moveObject(key: String, index: Int, delta: Int) {
         val array = JSONObject(draft).optJSONArray(key) ?: JSONArray()
         val target = index + delta
@@ -209,6 +232,23 @@ fun OfficeEditorDialog(
                                         updateObjectArray("slides", index) { it.put("bullets", list) }
                                     }, height = 130)
                                     EditorField(if (isRussian) "Заметки докладчика" else "Speaker notes", slide.optString("notes"), { value -> updateObjectArray("slides", index) { it.put("notes", value) } }, height = 100)
+                                    val design = slide.optJSONObject("design") ?: JSONObject()
+                                    Text(if (isRussian) "Оформление слайда" else "Slide design", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    EditorField(if (isRussian) "Фон HEX (например F4F0FF)" else "Background HEX (e.g. F4F0FF)", design.optString("background", "F4F0FF"), { value -> updateSlideDesign(index, "background", value.trim().removePrefix("#").uppercase().take(6)) })
+                                    EditorField(if (isRussian) "Цвет заголовка HEX" else "Title color HEX", design.optString("titleColor", "4A2870"), { value -> updateSlideDesign(index, "titleColor", value.trim().removePrefix("#").uppercase().take(6)) })
+                                    EditorField(if (isRussian) "Цвет текста HEX" else "Body color HEX", design.optString("textColor", "24202A"), { value -> updateSlideDesign(index, "textColor", value.trim().removePrefix("#").uppercase().take(6)) })
+                                    val titleSize = design.optInt("titleSize", 28).coerceIn(18, 48)
+                                    val bodySize = design.optInt("bodySize", 18).coerceIn(12, 32)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(if (isRussian) "Заголовок" else "Title", color = EditorMuted, fontSize = 9.sp)
+                                        EditorAction("−") { updateSlideDesign(index, "titleSize", (titleSize - 1).coerceAtLeast(18)) }
+                                        Text("$titleSize pt", color = EditorText, fontSize = 9.sp)
+                                        EditorAction("+") { updateSlideDesign(index, "titleSize", (titleSize + 1).coerceAtMost(48)) }
+                                        Text(if (isRussian) "Текст" else "Body", color = EditorMuted, fontSize = 9.sp)
+                                        EditorAction("−") { updateSlideDesign(index, "bodySize", (bodySize - 1).coerceAtLeast(12)) }
+                                        Text("$bodySize pt", color = EditorText, fontSize = 9.sp)
+                                        EditorAction("+") { updateSlideDesign(index, "bodySize", (bodySize + 1).coerceAtMost(32)) }
+                                    }
                                 }
                             }
                             EditorAction(if (isRussian) "+ Добавить слайд" else "+ Add slide") { addObject("slides", JSONObject().put("title", if (isRussian) "Новый слайд" else "New slide").put("bullets", JSONArray()).put("notes", "")) }
@@ -272,6 +312,24 @@ fun OfficeEditorDialog(
                                         updateObjectArray("sheets", index) { it.put("rows", list) }
                                     }, height = 220)
                                     Text(if (isRussian) "Формулы, начинающиеся с =, сохраняются в ячейках. Их пересчёт выполняется в Excel." else "Formulas beginning with = are preserved in cells. Excel performs formula calculation.", color = EditorMuted, fontSize = 9.sp)
+                                    var styleCell by remember(draft, index) { mutableStateOf("A1") }
+                                    val cellStyles = sheet.optJSONArray("cellStyles") ?: JSONArray()
+                                    val activeCellStyle = (0 until cellStyles.length()).mapNotNull { cellStyles.optJSONObject(it) }.firstOrNull { it.optString("cell").equals(styleCell.trim(), ignoreCase = true) } ?: JSONObject()
+                                    Text(if (isRussian) "Формат выбранной ячейки" else "Selected cell formatting", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    EditorField(if (isRussian) "Адрес ячейки (например B3)" else "Cell reference (e.g. B3)", styleCell, { styleCell = it.trim().uppercase().take(5) })
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        val cellBold = activeCellStyle.optBoolean("bold", false)
+                                        val cellItalic = activeCellStyle.optBoolean("italic", false)
+                                        EditorAction(if (cellBold) "B" else "b") { updateCellStyle(index, styleCell, "bold", !cellBold) }
+                                        EditorAction(if (cellItalic) "I" else "i") { updateCellStyle(index, styleCell, "italic", !cellItalic) }
+                                        val cellSize = activeCellStyle.optInt("fontSize", 11).coerceIn(8, 36)
+                                        EditorAction("−") { updateCellStyle(index, styleCell, "fontSize", (cellSize - 1).coerceAtLeast(8)) }
+                                        Text("$cellSize pt", color = EditorText, fontSize = 9.sp)
+                                        EditorAction("+") { updateCellStyle(index, styleCell, "fontSize", (cellSize + 1).coerceAtMost(36)) }
+                                    }
+                                    EditorField(if (isRussian) "Формат числа (например 0.00 или 0%)" else "Number format (e.g. 0.00 or 0%)", activeCellStyle.optString("numberFormat", "General"), { updateCellStyle(index, styleCell, "numberFormat", it.take(64)) })
+                                    EditorField(if (isRussian) "Цвет заливки HEX" else "Fill color HEX", activeCellStyle.optString("fillColor", "FFFFFF"), { updateCellStyle(index, styleCell, "fillColor", it.trim().removePrefix("#").uppercase().take(6)) })
+                                    EditorField(if (isRussian) "Цвет текста HEX" else "Font color HEX", activeCellStyle.optString("fontColor", "24202A"), { updateCellStyle(index, styleCell, "fontColor", it.trim().removePrefix("#").uppercase().take(6)) })
                                 }
                             }
                             EditorAction(if (isRussian) "+ Добавить лист" else "+ Add sheet") { addObject("sheets", JSONObject().put("name", "Sheet ${sheets.length() + 1}").put("rows", JSONArray())) }
