@@ -655,6 +655,11 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
     var errorMessage by remember { mutableStateOf("") }
     var detailError by remember { mutableStateOf("") }
     var downloadMessage by remember { mutableStateOf("") }
+    var versions by remember { mutableStateOf<List<ProjectVersionDto>>(emptyList()) }
+    var revisionBrief by remember { mutableStateOf("") }
+    var isCreatingVersion by remember { mutableStateOf(false) }
+    var versionMessage by remember { mutableStateOf("") }
+    var compareVersion by remember { mutableStateOf<ProjectJobDto?>(null) }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
 
@@ -701,6 +706,93 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                         Text(project.description.ifBlank { if (isRussian) "Описание не указано." else "No description provided." }, color = TextPrimary, fontSize = 13.sp, lineHeight = 19.sp)
                         if (project.formats.isNotEmpty()) Text((if (isRussian) "Форматы: " else "Formats: ") + project.formats.joinToString(" · "), color = TextMuted, fontSize = 11.sp)
                         if (project.message.isNotBlank()) Text(project.message, color = TextMuted, fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.4f))) {
+                    Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(if (isRussian) "Версии проекта" else "Project versions", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text((if (isRussian) "Открыта версия " else "Viewing version ") + "v${project.versionNumber}", color = TextPrimary, fontSize = 12.sp)
+                        if (versions.isEmpty()) Text(if (isRussian) "Загружаем историю версий..." else "Loading version history...", color = TextMuted, fontSize = 11.sp)
+                        versions.forEach { version ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("v${version.versionNumber}  ·  ${version.status}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(version.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 9.sp)
+                                    }
+                                    if (version.isCurrent) Text(if (isRussian) "Текущая" else "Current", color = AccentBright, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (version.status == "completed" && version.id != project.id) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        Text(if (isRussian) "Сравнить" else "Compare", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                            scope.launch {
+                                                try { compareVersion = ProjectApi.getProject(version.id) }
+                                                catch (error: Exception) { versionMessage = error.message ?: if (isRussian) "Не удалось загрузить версию." else "Could not load version." }
+                                            }
+                                        }.padding(vertical = 3.dp))
+                                        Text(if (isRussian) "Восстановить" else "Restore", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                            scope.launch {
+                                                try {
+                                                    ProjectApi.activateVersion(project.rootProjectId, version.id)
+                                                    selectedProject = ProjectApi.getProject(version.id)
+                                                    versions = ProjectApi.listVersions(project.rootProjectId)
+                                                    compareVersion = null
+                                                    versionMessage = if (isRussian) "Выбранная версия восстановлена." else "Selected version is now active."
+                                                } catch (error: Exception) { versionMessage = error.message ?: if (isRussian) "Не удалось восстановить версию." else "Could not restore version." }
+                                            }
+                                        }.padding(vertical = 3.dp))
+                                    }
+                                }
+                            }
+                        }
+                        Divider(color = Stroke)
+                        Text(if (isRussian) "Создать новую версию" else "Create a new version", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = revisionBrief,
+                            onValueChange = { revisionBrief = it },
+                            modifier = Modifier.fillMaxWidth().height(130.dp),
+                            placeholder = { Text(if (isRussian) "Опишите, что нужно изменить..." else "Describe what should change...", color = TextMuted) },
+                            shape = RoundedCornerShape(13.dp),
+                            colors = fieldColors()
+                        )
+                        Text(if (isRussian) "Форматы: " + project.formats.joinToString(" · ") else "Formats: " + project.formats.joinToString(" · "), color = TextMuted, fontSize = 10.sp)
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    isCreatingVersion = true
+                                    versionMessage = ""
+                                    try {
+                                        val next = ProjectApi.createVersion(project.rootProjectId, revisionBrief, project.formats)
+                                        selectedProject = next
+                                        versions = ProjectApi.listVersions(project.rootProjectId)
+                                        compareVersion = null
+                                        versionMessage = if (isRussian) "Версия v${next.versionNumber} поставлена в очередь." else "Version v${next.versionNumber} has been queued."
+                                    } catch (error: Exception) { versionMessage = error.message ?: if (isRussian) "Не удалось создать версию." else "Could not create version." }
+                                    finally { isCreatingVersion = false }
+                                }
+                            },
+                            enabled = revisionBrief.trim().length >= 10 && !isCreatingVersion,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))
+                        ) { Text(if (isCreatingVersion) { if (isRussian) "Создаём..." else "Creating..." } else { if (isRussian) "Создать версию  →" else "Create version  →" }, fontWeight = FontWeight.Bold) }
+                        if (versionMessage.isNotBlank()) Text(versionMessage, color = AccentBright, fontSize = 11.sp)
+                    }
+                }
+            }
+            if (compareVersion != null) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.4f))) {
+                        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (isRussian) "Сравнение версий" else "Version comparison", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(if (isRussian) "Текущая · v${project.versionNumber}" else "Current · v${project.versionNumber}", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            Text(project.preview?.summary ?: project.description, color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Divider(color = Stroke)
+                            Text(if (isRussian) "Сравниваемая · v${compareVersion!!.versionNumber}" else "Compared · v${compareVersion!!.versionNumber}", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            Text(compareVersion!!.preview?.summary ?: compareVersion!!.description, color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Text(if (isRussian) "Закрыть сравнение" else "Close comparison", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { compareVersion = null }.padding(vertical = 4.dp))
+                        }
                     }
                 }
             }
