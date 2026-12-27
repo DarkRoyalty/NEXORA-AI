@@ -945,8 +945,17 @@ private fun OfficeImageEditor(
     onRemove: () -> Unit
 ) {
     val context = LocalContext.current
+    var imageError by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) compressOfficeImage(context, uri)?.let(onImageSelected)
+        if (uri != null) {
+            val encoded = compressOfficeImage(context, uri)
+            if (encoded != null) {
+                imageError = false
+                onImageSelected(encoded)
+            } else {
+                imageError = true
+            }
+        }
     }
     val data = image?.optString("data").orEmpty()
     val width = image?.optDouble("width", if (maximumWidth > 5f) 4.5 else 3.8)?.toFloat()?.coerceIn(1.5f, maximumWidth) ?: if (maximumWidth > 5f) 4.5f else 3.8f
@@ -963,6 +972,9 @@ private fun OfficeImageEditor(
     }
     ColumnEditor {
         Text(if (isRussian) "Изображение" else "Image", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        if (imageError) {
+            Text(if (isRussian) "Не удалось обработать файл. Выберите JPEG/PNG меньшего размера." else "Could not process this file. Choose a smaller JPEG/PNG image.", color = Color(0xFFFFB4AB), fontSize = 9.sp)
+        }
         if (data.isBlank()) {
             EditorAction(if (isRussian) "+ Добавить из галереи" else "+ Add from gallery") { launcher.launch("image/*") }
         } else {
