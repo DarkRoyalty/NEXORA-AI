@@ -121,3 +121,34 @@ def test_revision_context_falls_back_to_preview():
     context = worker_main._build_revision_context(None, '{"title":"Preview"}')
     assert "Existing project version preview" in context
     assert "Preview" in context
+
+
+
+def test_user_edited_content_can_rebuild_without_ai_provider():
+    payload = {
+        "id": "edited-version",
+        "description": "User edited document content",
+        "formats": ["DOCX", "PDF"],
+        "editedContent": {
+            "title": "Updated report",
+            "summary": "An edited summary",
+            "sections": [{"heading": "Overview", "body": ["Updated paragraph"]}],
+            "slides": [],
+            "sheets": [],
+        },
+    }
+    job_id, status, message = worker_main.process_project_message(json.dumps(payload))
+    assert job_id == "edited-version"
+    assert status == "ready_to_generate"
+    assert "Edited document content validated" in message
+
+
+def test_user_edited_content_rejects_invalid_structure():
+    payload = {
+        "id": "edited-version",
+        "description": "User edited document content",
+        "formats": ["DOCX"],
+        "editedContent": {"title": 123, "summary": "Invalid title"},
+    }
+    with pytest.raises(ValueError):
+        worker_main.process_project_message(json.dumps(payload))
