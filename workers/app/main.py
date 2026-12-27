@@ -86,6 +86,84 @@ Populate sections for reports, slides for presentations, and sheets for spreadsh
 Keep the response valid JSON and do not include markdown fences."""
 
 
+def _validate_edited_content(content: object) -> dict:
+    if not isinstance(content, dict) or not isinstance(content.get("title"), str) or not isinstance(content.get("summary"), str):
+        raise ValueError("Edited document content is invalid")
+    if len(json.dumps(content, ensure_ascii=False)) > 250000:
+        raise ValueError("Edited document content is too large")
+    limits = {"sections": 100, "slides": 100, "sheets": 30, "tables": 50}
+    for key, maximum in limits.items():
+        value = content.get(key, [])
+        if not isinstance(value, list) or len(value) > maximum:
+            raise ValueError(f"Edited document {key} is invalid or exceeds its limit")
+
+    def require_text(value: object, field: str, maximum: int) -> None:
+        if not isinstance(value, str) or len(value) > maximum:
+            raise ValueError(f"Edited document {field} is invalid")
+
+    for index, section in enumerate(content.get("sections", [])):
+        if not isinstance(section, dict):
+            raise ValueError("Edited document section is invalid")
+        require_text(section.get("heading", ""), f"sections[{index}].heading", 180)
+        body = section.get("body", [])
+        if isinstance(body, str):
+            body = [body]
+        if not isinstance(body, list) or len(body) > 500:
+            raise ValueError("Edited document section paragraphs are invalid")
+        for paragraph in body:
+            require_text(paragraph, f"sections[{index}].body", 20000)
+
+    for index, slide in enumerate(content.get("slides", [])):
+        if not isinstance(slide, dict):
+            raise ValueError("Edited document slide is invalid")
+        require_text(slide.get("title", ""), f"slides[{index}].title", 180)
+        bullets = slide.get("bullets", [])
+        if not isinstance(bullets, list) or len(bullets) > 12:
+            raise ValueError("Edited document slide bullets are invalid")
+        for bullet in bullets:
+            require_text(bullet, f"slides[{index}].bullets", 2000)
+        require_text(slide.get("notes", ""), f"slides[{index}].notes", 12000)
+
+    for index, table in enumerate(content.get("tables", [])):
+        if not isinstance(table, dict):
+            raise ValueError("Edited document table is invalid")
+        require_text(table.get("name", "Table"), f"tables[{index}].name", 120)
+        headers, rows = table.get("headers", []), table.get("rows", [])
+        if not isinstance(headers, list) or len(headers) > 16 or not isinstance(rows, list) or len(rows) > 100:
+            raise ValueError("Edited document table dimensions are invalid")
+        for cell in headers:
+            require_text(cell, f"tables[{index}].headers", 2000)
+        for row in rows:
+            if not isinstance(row, list) or len(row) > 16:
+                raise ValueError("Edited document table row is invalid")
+            for cell in row:
+                require_text(cell, f"tables[{index}].rows", 4000)
+
+    for index, sheet in enumerate(content.get("sheets", [])):
+        if not isinstance(sheet, dict):
+            raise ValueError("Edited workbook sheet is invalid")
+        require_text(sheet.get("name", "Data"), f"sheets[{index}].name", 31)
+        rows = sheet.get("rows", [])
+        if not isinstance(rows, list) or len(rows) > 500:
+            raise ValueError("Edited workbook rows are invalid")
+        for row in rows:
+            if not isinstance(row, list) or len(row) > 60:
+                raise ValueError("Edited workbook row is invalid")
+            for cell in row:
+                require_text(cell, f"sheets[{index}].cells", 4000)
+
+    style = content.get("style", {})
+    if not isinstance(style, dict):
+        raise ValueError("Edited document style must be an object")
+    if "bold" in style and not isinstance(style["bold"], bool):
+        raise ValueError("Edited document bold style is invalid")
+    if "italic" in style and not isinstance(style["italic"], bool):
+        raise ValueError("Edited document italic style is invalid")
+    if "fontSize" in style and (not isinstance(style["fontSize"], int) or not 9 <= style["fontSize"] <= 18):
+        raise ValueError("Edited document font size is invalid")
+    return content
+
+
 def process_project_message(raw_payload: str) -> tuple[str, str, str]:
     """Validate a queued request and report honest readiness state."""
     payload = json.loads(raw_payload)
@@ -94,18 +172,7 @@ def process_project_message(raw_payload: str) -> tuple[str, str, str]:
         raise ValueError("Project description and output formats are required")
     edited_content = payload.get("editedContent")
     if edited_content is not None:
-        if not isinstance(edited_content, dict) or not isinstance(edited_content.get("title"), str) or not isinstance(edited_content.get("summary"), str):
-            raise ValueError("Edited document content is invalid")
-        if len(json.dumps(edited_content, ensure_ascii=False)) > 250000:
-            raise ValueError("Edited document content is too large")
-        for key in ("sections", "slides", "sheets", "tables"):
-            if key in edited_content and not isinstance(edited_content[key], list):
-                raise ValueError(f"Edited document {key} must be a list")
-        style = edited_content.get("style", {})
-        if not isinstance(style, dict):
-            raise ValueError("Edited document style must be an object")
-        if len(edited_content.get("sections", [])) > 100 or len(edited_content.get("slides", [])) > 100 or len(edited_content.get("sheets", [])) > 30 or len(edited_content.get("tables", [])) > 50:
-            raise ValueError("Edited document contains too many elements")
+        _validate_edited_content(edited_content)
         return job_id, "ready_to_generate", "Edited document content validated. Rebuilding requested files."
     settings = AISettings.from_env()
     if not settings.configured:
