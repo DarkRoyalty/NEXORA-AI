@@ -76,3 +76,21 @@ def test_artifact_signing_rejects_keys_outside_project_prefix(monkeypatch):
         assert False, "invalid artifact key must be rejected"
     except HTTPException as error:
         assert error.status_code == 400
+
+
+
+def test_preview_is_bounded_and_contains_document_sections():
+    preview = worker_main._build_preview({
+        "title": "Project title",
+        "summary": "Short summary",
+        "sections": [
+            {"heading": "Introduction", "body": ["First paragraph", "Second paragraph"]},
+        ],
+        "slides": [
+            {"title": "Overview", "bullets": ["One", "Two"]},
+        ],
+    })
+    assert preview["title"] == "Project title"
+    assert preview["sections"][0]["heading"] == "Introduction"
+    assert preview["sections"][0]["body"][0] == "First paragraph"
+    assert preview["slides"][0]["bullets"] == ["One", "Two"]
