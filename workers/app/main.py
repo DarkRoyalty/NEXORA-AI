@@ -440,7 +440,7 @@ def _validate_edited_content(content: object) -> dict:
     if citation_style not in ("apa", "mla", "chicago", "numeric"):
         raise ValueError("Edited document citation style is invalid")
     encoded_content = json.dumps(content, ensure_ascii=False)
-    citation_dois = re.findall(r"\\{\\{cite:(10\\.[0-9]{4,9}/[^}\\s]{1,180})\\}\\}", encoded_content, re.IGNORECASE)
+    citation_dois = re.findall(r"\{\{cite:(10\.[0-9]{4,9}/[^}\s]{1,180})\}\}", encoded_content, re.IGNORECASE)
     if len(citation_dois) > 200:
         raise ValueError("Edited document contains too many inline citations")
     if any(doi.lower() not in seen_source_dois for doi in citation_dois):
