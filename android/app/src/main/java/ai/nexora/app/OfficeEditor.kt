@@ -482,6 +482,77 @@ fun OfficeEditorDialog(
                                         updateObjectArray("slides", index) { it.put("bullets", list) }
                                     }, height = 130)
                                     EditorField(if (isRussian) "Заметки докладчика" else "Speaker notes", slide.optString("notes"), { value -> updateObjectArray("slides", index) { it.put("notes", value) } }, height = 100)
+                                    val slideTable = slide.optJSONObject("table") ?: JSONObject()
+                                    val slideTableHeaders = slideTable.optJSONArray("headers") ?: JSONArray()
+                                    Text(if (isRussian) "Редактируемая таблица PowerPoint" else "Editable PowerPoint table", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    if (slideTableHeaders.length() == 0) {
+                                        EditorAction(if (isRussian) "+ Добавить таблицу на слайд" else "+ Add slide table") {
+                                            updateObjectArray("slides", index) { it.put("table", JSONObject().put("headers", JSONArray().put("Показатель").put("Значение")).put("rows", JSONArray().put(JSONArray().put("Пример").put("100")))) }
+                                        }
+                                    } else {
+                                        EditorField(if (isRussian) "Заголовки через Tab (до 8)" else "Headers separated by Tab (up to 8)", (0 until slideTableHeaders.length()).joinToString("\\t") { slideTableHeaders.optString(it) }, { value ->
+                                            val headers = JSONArray()
+                                            value.split('\\t').take(8).forEach { headers.put(it) }
+                                            updateObjectArray("slides", index) { slide ->
+                                                val table = slide.optJSONObject("table") ?: JSONObject()
+                                                table.put("headers", headers)
+                                                slide.put("table", table)
+                                            }
+                                        }, height = 58)
+                                        val slideTableRows = slideTable.optJSONArray("rows") ?: JSONArray()
+                                        EditorField(if (isRussian) "Строки таблицы — строка на запись, Tab между ячейками" else "Table rows — one record per line, Tab between cells", (0 until slideTableRows.length()).joinToString("\\n") { rowIndex ->
+                                            val row = slideTableRows.optJSONArray(rowIndex) ?: JSONArray()
+                                            (0 until row.length()).joinToString("\\t") { row.optString(it) }
+                                        }, { value ->
+                                            val rows = JSONArray()
+                                            value.lines().filter { it.isNotBlank() }.take(20).forEach { line ->
+                                                val row = JSONArray()
+                                                line.split('\\t').take(8).forEach { row.put(it) }
+                                                rows.put(row)
+                                            }
+                                            updateObjectArray("slides", index) { slide ->
+                                                val table = slide.optJSONObject("table") ?: JSONObject()
+                                                table.put("rows", rows)
+                                                slide.put("table", table)
+                                            }
+                                        }, height = 110)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            EditorAction(if (slideTable.optBoolean("bandedRows", true)) (if (isRussian) "✓ Чередование" else "✓ Banded") else (if (isRussian) "Чередование" else "Banded")) {
+                                                updateObjectArray("slides", index) { slide ->
+                                                    val table = slide.optJSONObject("table") ?: JSONObject()
+                                                    table.put("bandedRows", !slideTable.optBoolean("bandedRows", true))
+                                                    slide.put("table", table)
+                                                }
+                                            }
+                                            EditorAction(if (isRussian) "Удалить таблицу" else "Remove table") {
+                                                updateObjectArray("slides", index) { it.put("table", JSONObject()) }
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(Modifier.weight(1f)) {
+                                                EditorField(if (isRussian) "Заливка заголовка" else "Header fill", slideTable.optString("headerFill", "4A2870"), { value ->
+                                                    updateObjectArray("slides", index) { slide -> val table = slide.optJSONObject("table") ?: JSONObject(); table.put("headerFill", value.trim().removePrefix("#").uppercase().take(6)); slide.put("table", table) }
+                                                }, height = 48)
+                                            }
+                                            Box(Modifier.weight(1f)) {
+                                                EditorField(if (isRussian) "Цвет текста" else "Text color", slideTable.optString("headerTextColor", "FFFFFF"), { value ->
+                                                    updateObjectArray("slides", index) { slide -> val table = slide.optJSONObject("table") ?: JSONObject(); table.put("headerTextColor", value.trim().removePrefix("#").uppercase().take(6)); slide.put("table", table) }
+                                                }, height = 48)
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(Modifier.weight(1f)) {
+                                                EditorField(if (isRussian) "Заливка строк" else "Band fill", slideTable.optString("bandFill", "F3EFF8"), { value ->
+                                                    updateObjectArray("slides", index) { slide -> val table = slide.optJSONObject("table") ?: JSONObject(); table.put("bandFill", value.trim().removePrefix("#").uppercase().take(6)); slide.put("table", table) }
+                                                }, height = 48)
+                                            }
+                                            Box(Modifier.weight(1f)) {
+                                                EditorField(if (isRussian) "Границы" else "Borders", slideTable.optString("borderColor", "D8D0E2"), { value ->
+                                                    updateObjectArray("slides", index) { slide -> val table = slide.optJSONObject("table") ?: JSONObject(); table.put("borderColor", value.trim().removePrefix("#").uppercase().take(6)); slide.put("table", table) }
+                                                }, height = 48)
+                                            }
+                                        }
+                                    }
                                     val design = slide.optJSONObject("design") ?: JSONObject()
                                     val layouts = listOf("title_content", "title_only", "section_header", "blank")
                                     val layoutLabels = if (isRussian) listOf("Заголовок + содержимое", "Только заголовок", "Разделитель", "Пустой") else listOf("Title + content", "Title only", "Section header", "Blank")
