@@ -321,3 +321,48 @@ def test_office_editor_rejects_invalid_powerpoint_layout():
     }
     with pytest.raises(ValueError, match="layout"):
         worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_accepts_editable_workbook_chart():
+    payload = {
+        "id": "xlsx-chart-edit",
+        "description": "Build an editable workbook chart",
+        "formats": ["XLSX"],
+        "editedContent": {
+            "title": "Sales",
+            "summary": "Monthly sales",
+            "sheets": [{
+                "name": "Sales",
+                "rows": [["Month", "Revenue"], ["Jan", "10"], ["Feb", "15"]],
+                "charts": [{
+                    "type": "bar", "title": "Revenue", "categoryColumn": "A",
+                    "valueColumns": ["B"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 3
+                }]
+            }]
+        },
+    }
+    job_id, status, message = worker_main.process_project_message(json.dumps(payload))
+    assert job_id == "xlsx-chart-edit"
+    assert status == "ready_to_generate"
+    assert "validated" in message
+
+
+def test_office_editor_rejects_invalid_workbook_chart():
+    invalid_charts = [
+        ({"type": "surface", "categoryColumn": "A", "valueColumns": ["B"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 3}, "chart type"),
+        ({"type": "bar", "categoryColumn": "A", "valueColumns": ["B"], "headerRow": 2, "firstDataRow": 2, "lastDataRow": 3}, "row range"),
+        ({"type": "line", "categoryColumn": "ZZZ", "valueColumns": ["B"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 3}, "category column"),
+    ]
+    for chart, message in invalid_charts:
+        payload = {
+            "id": "xlsx-chart-invalid",
+            "description": "Reject malformed workbook chart",
+            "formats": ["XLSX"],
+            "editedContent": {
+                "title": "Sales",
+                "summary": "Test",
+                "sheets": [{"name": "Sales", "rows": [["Month", "Revenue"], ["Jan", "10"]], "charts": [chart]}],
+            },
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
