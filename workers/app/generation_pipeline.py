@@ -32,7 +32,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib import colors
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Image as PdfImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 
 def _safe_name(value: str) -> str:
@@ -657,6 +657,14 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     safe_text = "<i>" + safe_text + "</i>"
                 story.append(Paragraph(safe_text, styles["BodyText"]))
                 story.append(Spacer(1, 6))
+            image_spec = section["image"]
+            if image_spec.get("data"):
+                pdf_image = PdfImage(
+                    io.BytesIO(_image_payload_bytes(image_spec["data"], image_spec["crop"])),
+                    width=min(image_spec["width"] * 72, 450),
+                )
+                pdf_image.hAlign = {"left": "LEFT", "center": "CENTER", "right": "RIGHT"}[image_spec["alignment"]]
+                story.extend([pdf_image, Spacer(1, 8)])
         for table_data in data["tables"]:
             story.append(Paragraph(table_data["name"], styles["Heading2"]))
             matrix = ([table_data["headers"]] if table_data["headers"] else []) + table_data["rows"]
