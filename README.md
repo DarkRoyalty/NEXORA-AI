@@ -37,12 +37,17 @@ The Android debug build targets the Android emulator host at `http://10.0.2.2:80
 
 ## Project API
 
-- `POST /v1/projects` — validates a project brief, stores metadata in Redis and enqueues it.
-- `GET /v1/projects/{id}` — returns the latest job status and, when complete, artifact metadata and signed download URLs.
+- `POST /v1/auth/register` — creates an account and returns a one-time opaque bearer session token.
+- `POST /v1/auth/login` — verifies credentials and creates a new bearer session.
+- `POST /v1/auth/logout` — revokes the bearer session.
+- `POST /v1/projects` — requires a bearer token, validates a project brief, stores its owner ID and enqueues it.
+- `GET /v1/projects/{id}` — requires a bearer token and returns a project only to its owner, including artifact metadata and signed download URLs.
 
-Initial abuse controls: Redis-backed per-client limits of 10 project-creation requests/minute and 120 status reads/minute. The API validates canonical UUID project IDs and fails closed if Redis rate limiting is unavailable. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys; raw addresses are not written into those keys.
+Initial abuse controls: Redis-backed per-client limits of 5 registrations/minute, 10 login attempts/minute, 10 project-creation requests/minute and 120 status reads/minute. Account passwords are BCrypt-hashed; session tokens are random opaque values and only their SHA-256 hashes are stored in PostgreSQL. Sessions expire after 30 days and can be revoked by logout. Project status reads enforce owner matching and return 404 for another user's project. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys.
 
-Request example:
+Registration and login accept JSON with `email` and `password`. Passwords must contain at least 12 characters and no more than 72 UTF-8 bytes (BCrypt limit). The returned `accessToken` must be sent as `Authorization: Bearer <token>` for project endpoints. The token is a secret and must be stored only in secure client storage.
+
+Project creation example:
 
 ```json
 {
@@ -65,7 +70,7 @@ The generator creates office file structures from AI output; it does not yet inc
 ## Current limitations and security
 
 - Provider access requires operator-supplied server-side credentials; no provider key is bundled in the APK.
-- The API is an early development scaffold. Per-project authentication/ownership, account authorization, billing enforcement, durable database-backed job records, artifact lifecycle policies and production observability are still required before public deployment. The current rate limits are an abuse-control baseline, not a substitute for authentication.
+- Authentication and project ownership are now implemented as a development baseline, but the API is not yet production-ready. Email verification, password reset, refresh-token rotation, account recovery/deletion, per-account quotas, billing enforcement, durable database-backed job records, artifact lifecycle policies, download authorization beyond owner-only status responses, and production observability remain outstanding.
 - Signed links are currently one hour long. Configure `S3_PUBLIC_ENDPOINT` to a host reachable by the user downloading the file.
 - This is not a public production service until deployed and secured.
 
