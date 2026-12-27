@@ -44,6 +44,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1456,6 +1458,97 @@ private fun OfficeImageEditor(
                 EditorAction(if (isRussian) "Заменить" else "Replace") { launcher.launch("image/*") }
                 EditorAction(if (isRussian) "Удалить" else "Remove") { onRemove() }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun OfficeResearchSourcePicker(
+    isRussian: Boolean,
+    onInsert: (List<ResearchSourceDto>) -> Unit
+) {
+    var sources by remember { mutableStateOf<List<ResearchSourceDto>>(emptyList()) }
+    var selectedDois by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    suspend fun reload() {
+        loading = true
+        error = ""
+        try {
+            sources = ResearchApi.saved()
+            selectedDois = selectedDois.intersect(sources.map { it.doi }.toSet())
+        } catch (exception: Exception) {
+            error = exception.message ?: if (isRussian) "Не удалось загрузить библиотеку." else "Could not load the library."
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(
+            if (isRussian) "ИСТОЧНИКИ ИЗ RESEARCH" else "SAVED RESEARCH SOURCES",
+            color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold
+        )
+        Text(
+            if (isRussian) "Выберите публикации из личной библиотеки. Они будут добавлены в библиографию DOCX, на слайды PPTX и в лист Sources для XLSX."
+            else "Select publications from your library. They will be added to the DOCX bibliography, PPTX reference slides and the XLSX Sources sheet.",
+            color = EditorMuted, fontSize = 10.sp, lineHeight = 15.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            EditorAction(if (isRussian) "Обновить" else "Refresh") { scope.launch { reload() } }
+            Text(
+                if (isRussian) "Выбрано: ${selectedDois.size}" else "Selected: ${selectedDois.size}",
+                color = EditorMuted, fontSize = 10.sp
+            )
+        }
+        if (loading) {
+            Text(if (isRussian) "Загружаем источники…" else "Loading sources…", color = EditorMuted, fontSize = 11.sp)
+        }
+        if (error.isNotBlank()) {
+            Text(error, color = Color(0xFFFFB4AB), fontSize = 10.sp)
+        }
+        if (!loading && sources.isEmpty() && error.isBlank()) {
+            EditorCard {
+                Text(
+                    if (isRussian) "Библиотека пока пуста. Откройте вкладку Research, найдите публикации и сохраните их."
+                    else "Your library is empty. Open Research, find publications and save them first.",
+                    color = EditorMuted, fontSize = 11.sp, lineHeight = 16.sp
+                )
+            }
+        }
+        sources.forEach { source ->
+            val selected = source.doi in selectedDois
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    selectedDois = if (selected) selectedDois - source.doi else selectedDois + source.doi
+                },
+                colors = CardDefaults.cardColors(containerColor = if (selected) EditorPanel.copy(alpha = 0.95f) else EditorBackground),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (selected) EditorAccent else EditorMuted.copy(alpha = 0.25f))
+            ) {
+                Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (selected) "✓" else "○", color = EditorAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(source.title, color = EditorText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    }
+                    Text(source.authors.joinToString(", ").ifBlank { if (isRussian) "Авторы не указаны" else "Authors not listed" }, color = EditorMuted, fontSize = 9.sp, maxLines = 2)
+                    Text(listOf(source.year, source.containerTitle.ifBlank { source.publisher }, source.doi).filter { it.isNotBlank() }.joinToString(" · "), color = EditorMuted, fontSize = 9.sp)
+                    Text("✓ ${source.verificationProvider}", color = EditorAccent, fontSize = 8.sp)
+                }
+            }
+        }
+        Button(
+            onClick = { onInsert(sources.filter { it.doi in selectedDois }) },
+            enabled = selectedDois.isNotEmpty() && !loading,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = EditorAccent, contentColor = Color(0xFF21152F))
+        ) {
+            Text(if (isRussian) "Вставить выбранные источники" else "Insert selected sources", fontWeight = FontWeight.Bold)
         }
     }
 }
