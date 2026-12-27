@@ -6,20 +6,20 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import boto3
+from botocore.exceptions import ClientError
 from botocore.client import Config
 
 
 def _client():
     endpoint = os.getenv("S3_ENDPOINT", "http://minio:9000")
     parsed = urlparse(endpoint)
-    secure = parsed.scheme == "https"
     return boto3.client(
         "s3",
         endpoint_url=endpoint,
         aws_access_key_id=os.getenv("S3_ACCESS_KEY", "minio"),
         aws_secret_access_key=os.getenv("S3_SECRET_KEY", ""),
         region_name=os.getenv("S3_REGION", "us-east-1"),
-        use_ssl=secure,
+        use_ssl=parsed.scheme == "https",
         config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
     )
 
@@ -27,8 +27,10 @@ def _client():
 def upload_artifacts(job_id: str, paths: list[Path]) -> list[dict[str, str]]:
     bucket = os.getenv("S3_BUCKET", "nexora-dev")
     client = _client()
-    if not client.head_bucket(Bucket=bucket):
-        raise RuntimeError(f"Artifact bucket {bucket} is unavailable")
+    try:
+        client.head_bucket(Bucket=bucket)
+    except ClientError:
+        client.create_bucket(Bucket=bucket)
     result = []
     for path in paths:
         key = f"projects/{job_id}/{path.name}"
