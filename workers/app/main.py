@@ -112,6 +112,18 @@ def _validate_edited_content(content: object) -> dict:
             raise ValueError("Edited document section paragraphs are invalid")
         for paragraph in body:
             require_text(paragraph, f"sections[{index}].body", 20000)
+        body_styles = section.get("bodyStyles", [])
+        if not isinstance(body_styles, list) or len(body_styles) > len(body):
+            raise ValueError("Edited document paragraph styles are invalid")
+        for paragraph_style in body_styles:
+            if not isinstance(paragraph_style, dict):
+                raise ValueError("Edited document paragraph style is invalid")
+            if "bold" in paragraph_style and not isinstance(paragraph_style["bold"], bool):
+                raise ValueError("Edited document paragraph bold style is invalid")
+            if "italic" in paragraph_style and not isinstance(paragraph_style["italic"], bool):
+                raise ValueError("Edited document paragraph italic style is invalid")
+            if "fontSize" in paragraph_style and (not isinstance(paragraph_style["fontSize"], int) or not 9 <= paragraph_style["fontSize"] <= 24):
+                raise ValueError("Edited document paragraph font size is invalid")
 
     for index, slide in enumerate(content.get("slides", [])):
         if not isinstance(slide, dict):
