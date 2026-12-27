@@ -53,6 +53,7 @@ fun OfficePreviewDialog(
     contentJson: String,
     title: String,
     isRussian: Boolean,
+    isBinaryArtifact: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val source = remember(contentJson) { runCatching { JSONObject(contentJson) }.getOrNull() }
@@ -86,7 +87,7 @@ fun OfficePreviewDialog(
                     Text(if (isRussian) "Закрыть" else "Close", color = OfficeAccent, fontSize = 12.sp, modifier = Modifier.clickable { onDismiss() }.padding(8.dp))
                 }
                 Text(
-                    if (isRussian) "Предпросмотр построен из структурированного содержимого этой версии, а не из бинарного файла Office." else "This preview uses the structured content saved with this version, not binary Office-file rendering.",
+                    if (isBinaryArtifact) { if (isRussian) "Данные извлечены непосредственно из загруженного файла Office. Формулы не пересчитываются." else "Content was extracted from the downloaded Office file. Formulas are not recalculated." } else { if (isRussian) "Предпросмотр построен из структурированного содержимого этой версии." else "Preview is based on the structured content saved with this version." },
                     color = OfficeMuted, fontSize = 10.sp, lineHeight = 14.sp
                 )
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
