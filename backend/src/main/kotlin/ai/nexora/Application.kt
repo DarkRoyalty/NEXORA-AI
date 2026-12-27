@@ -148,6 +148,12 @@ data class ResearchSearchRequest(val query: String, val limit: Int = 8)
 data class ResearchSaveRequest(val doi: String)
 @Serializable
 data class ResearchCollectionRequest(val doi: String, val collection: String)
+@Serializable
+data class ResearchBulkCollectionRequest(val dois: List<String>, val collection: String)
+@Serializable
+data class ResearchMergeCollectionsRequest(val fromCollections: List<String>, val toCollection: String)
+@Serializable
+data class ResearchDeleteRequest(val dois: List<String>)
 
 private fun requestResearchSources(query: String, limit: Int = 8): JsonArray {
     val baseUrl = System.getenv("WORKERS_INTERNAL_URL") ?: "http://localhost:8090"
@@ -844,6 +850,105 @@ fun main() {
                         return@put
                     }
                     call.respond(mapOf("doi" to doi, "collection" to collection))
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
+                }
+            }
+
+            put("/v1/research/sources/collections") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@put
+                }
+                val request = runCatching { call.receive<ResearchBulkCollectionRequest>() }.getOrNull()
+                val dois = request?.dois.orEmpty().map { it.trim().lowercase() }.distinct()
+                val collection = request?.collection?.trim().orEmpty()
+                if (dois.isEmpty() || dois.size > 100 || dois.any { !it.matches(Regex("10\\.[0-9]{4,9}/[^\\s]{1,180}")) } || collection.length > 60) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_bulk_research_collection"))
+                    return@put
+                }
+                try {
+                    val counts = withContext(Dispatchers.IO) {
+                        redisPool.resource.use { redis ->
+                            val sourcesKey = "nexora:user:${user.id}:research-sources"
+                            val collectionsKey = "nexora:user:${user.id}:research-collections"
+                            var updated = 0
+                            var missing = 0
+                            dois.forEach { doi ->
+                                if (redis.hexists(sourcesKey, doi)) {
+                                    if (collection.isBlank()) redis.hdel(collectionsKey, doi)
+                                    else redis.hset(collectionsKey, doi, collection)
+                                    updated++
+                                } else missing++
+                            }
+                            updated to missing
+                        }
+                    }
+                    call.respond(mapOf("updated" to counts.first, "missing" to counts.second, "collection" to collection))
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
+                }
+            }
+
+            post("/v1/research/collections/merge") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@post
+                }
+                val request = runCatching { call.receive<ResearchMergeCollectionsRequest>() }.getOrNull()
+                val from = request?.fromCollections.orEmpty().map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                val destination = request?.toCollection?.trim().orEmpty()
+                if (from.isEmpty() || from.size > 10 || from.any { it.length > 60 } || destination.isBlank() || destination.length > 60 || from.any { it == destination }) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_collection_merge"))
+                    return@post
+                }
+                try {
+                    val moved = withContext(Dispatchers.IO) {
+                        redisPool.resource.use { redis ->
+                            val key = "nexora:user:${user.id}:research-collections"
+                            val mapping = redis.hgetAll(key)
+                            val matching = mapping.filterValues { it in from }.keys
+                            matching.forEach { doi -> redis.hset(key, doi, destination) }
+                            matching.size
+                        }
+                    }
+                    call.respond(mapOf("moved" to moved, "destination" to destination))
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
+                }
+            }
+
+            delete("/v1/research/sources") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@delete
+                }
+                val request = runCatching { call.receive<ResearchDeleteRequest>() }.getOrNull()
+                val dois = request?.dois.orEmpty().map { it.trim().lowercase() }.distinct()
+                if (dois.isEmpty() || dois.size > 100 || dois.any { !it.matches(Regex("10\\.[0-9]{4,9}/[^\\s]{1,180}")) }) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_research_delete"))
+                    return@delete
+                }
+                try {
+                    val deleted = withContext(Dispatchers.IO) {
+                        redisPool.resource.use { redis ->
+                            val sourcesKey = "nexora:user:${user.id}:research-sources"
+                            val collectionsKey = "nexora:user:${user.id}:research-collections"
+                            var count = 0L
+                            dois.forEach { doi ->
+                                count += redis.hdel(sourcesKey, doi)
+                                redis.hdel(collectionsKey, doi)
+                            }
+                            count
+                        }
+                    }
+                    call.respond(mapOf("deleted" to deleted, "requested" to dois.size))
                 } catch (_: Exception) {
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
                 }
