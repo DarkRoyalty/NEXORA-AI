@@ -102,6 +102,21 @@ def _validate_edited_content(content: object) -> dict:
         if not isinstance(value, str) or len(value) > maximum:
             raise ValueError(f"Edited document {field} is invalid")
 
+    page_layout = content.get("pageLayout", {})
+    if not isinstance(page_layout, dict):
+        raise ValueError("Edited document page layout is invalid")
+    if page_layout.get("size", "A4") not in ("A4", "LETTER"):
+        raise ValueError("Edited document page size is invalid")
+    if page_layout.get("orientation", "portrait") not in ("portrait", "landscape"):
+        raise ValueError("Edited document page orientation is invalid")
+    if page_layout.get("margin", "normal") not in ("narrow", "normal", "wide"):
+        raise ValueError("Edited document page margin is invalid")
+    for field in ("header", "footer"):
+        if field in page_layout:
+            require_text(page_layout[field], f"pageLayout.{field}", 180)
+    if "pageNumbers" in page_layout and not isinstance(page_layout["pageNumbers"], bool):
+        raise ValueError("Edited document page numbering option is invalid")
+
     for index, section in enumerate(content.get("sections", [])):
         if not isinstance(section, dict):
             raise ValueError("Edited document section is invalid")
@@ -197,6 +212,14 @@ def _validate_edited_content(content: object) -> dict:
                 raise ValueError("Edited document table row is invalid")
             for cell in row:
                 require_text(cell, f"tables[{index}].rows", 4000)
+
+        for color_key in ("headerFill", "headerTextColor", "bandFill", "borderColor"):
+            if color_key in table and (not isinstance(table[color_key], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", table[color_key])):
+                raise ValueError(f"Edited document table {color_key} is invalid")
+        if "bandedRows" in table and not isinstance(table["bandedRows"], bool):
+            raise ValueError("Edited document table banded rows option is invalid")
+        if "alignment" in table and table["alignment"] not in ("left", "center", "right"):
+            raise ValueError("Edited document table alignment is invalid")
 
     for index, sheet in enumerate(content.get("sheets", [])):
         if not isinstance(sheet, dict):
