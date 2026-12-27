@@ -16,7 +16,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+from reportlab.lib import colors
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 
 def _safe_name(value: str) -> str:
@@ -30,6 +31,8 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
     sections = data.get("sections") if isinstance(data.get("sections"), list) else []
     slides = data.get("slides") if isinstance(data.get("slides"), list) else []
     sheets = data.get("sheets") if isinstance(data.get("sheets"), list) else []
+    tables = data.get("tables") if isinstance(data.get("tables"), list) else []
+    style = data.get("style") if isinstance(data.get("style"), dict) else {}
     normal_sections = []
     for item in sections:
         if isinstance(item, dict):
@@ -54,7 +57,13 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                 "name": str(item.get("name") or "Data")[:31],
                 "rows": [[str(cell) if cell is not None else "" for cell in row] for row in rows if isinstance(row, list)],
             })
-    return {"title": title, "summary": summary, "sections": normal_sections, "slides": normal_slides, "sheets": normal_sheets}
+    normal_tables = []
+    for item in tables:
+        if isinstance(item, dict):
+            headers = item.get("headers") if isinstance(item.get("headers"), list) else []
+            rows = item.get("rows") if isinstance(item.get("rows"), list) else []
+            normal_tables.append({"name": str(item.get("name") or "Table")[:120], "headers": [str(cell) for cell in headers][:16], "rows": [[str(cell) if cell is not None else "" for cell in row[:16]] for row in rows if isinstance(row, list)][:100]})
+    return {"title": title, "summary": summary, "sections": normal_sections, "slides": normal_slides, "sheets": normal_sheets, "tables": normal_tables, "style": {"bold": bool(style.get("bold", False)), "italic": bool(style.get("italic", False)), "fontSize": max(9, min(18, int(style.get("fontSize", 11) or 11)))}}
 
 
 def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_name: str, output_dir: Path) -> list[Path]:
@@ -66,11 +75,33 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
         path = output_dir / f"{base}.docx"
         doc = Document()
         doc.add_heading(data["title"], 0)
-        doc.add_paragraph(data["summary"])
+        summary_paragraph = doc.add_paragraph()
+        summary_run = summary_paragraph.add_run(data["summary"])
+        summary_run.bold = data["style"]["bold"]
+        summary_run.italic = data["style"]["italic"]
         for section in data["sections"]:
             doc.add_heading(section["heading"], level=1)
             for paragraph in section["body"]:
-                doc.add_paragraph(paragraph)
+                paragraph_obj = doc.add_paragraph()
+                run = paragraph_obj.add_run(paragraph)
+                run.bold = data["style"]["bold"]
+                run.italic = data["style"]["italic"]
+                run.font.size = Pt(data["style"]["fontSize"])
+        for table_data in data["tables"]:
+            doc.add_heading(table_data["name"], level=2)
+            matrix = ([table_data["headers"]] if table_data["headers"] else []) + table_data["rows"]
+            if matrix:
+                width = max(len(row) for row in matrix)
+                table = doc.add_table(rows=0, cols=width)
+                table.style = "Light Shading Accent 1"
+                for row_index, row in enumerate(matrix):
+                    cells = table.add_row().cells
+                    for column_index in range(width):
+                        value = row[column_index] if column_index < len(row) else ""
+                        cells[column_index].text = value
+                        if row_index == 0 and table_data["headers"]:
+                            for run in cells[column_index].paragraphs[0].runs:
+                                run.bold = True
         doc.save(path)
         created.append(path)
 
