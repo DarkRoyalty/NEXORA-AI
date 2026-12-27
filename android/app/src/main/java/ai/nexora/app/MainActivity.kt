@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -361,6 +362,8 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
     var jobId by rememberSaveable { mutableStateOf("") }
     var jobStatus by rememberSaveable { mutableStateOf("") }
     var isSubmitting by rememberSaveable { mutableStateOf(false) }
+    var artifacts by remember { mutableStateOf(emptyList<ArtifactDto>()) }
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val formats = remember { mutableStateListOf("DOCX") }
     val choices = listOf("DOCX", "PPTX", "XLSX", "PDF", "ZIP")
@@ -449,8 +452,8 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (isRussian) "✦  Что произойдёт дальше" else "✦  What happens next", color = AccentBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (isRussian) "Задача будет отправлена в NEXORA API и поставлена в очередь. После подключения AI-провайдера очередь сможет запускать генерацию файлов."
-                        else "Your brief will be sent to the NEXORA API and queued. Once an AI provider is connected, the queue can start file generation.",
+                        if (isRussian) "Задача проходит через AI, создаёт редактируемые файлы и сохраняет их в хранилище. Ссылки появятся после завершения генерации."
+                        else "Your brief is processed by AI, converted into editable files and stored securely. Download links appear when generation completes.",
                         color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp
                     )
                 }
@@ -471,6 +474,7 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                             jobId = job.id
                             jobStatus = job.status
                             requestStatus = job.message
+                            artifacts = job.artifacts
                         } catch (error: Exception) {
                             requestStatus = error.message ?: if (isRussian) "Не удалось связаться с сервером" else "Could not reach the server"
                         } finally {
@@ -521,6 +525,17 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                                 (if (isRussian) "ID проекта: " else "Project ID: ") + jobId,
                                 color = TextMuted, fontSize = 10.sp
                             )
+                            artifacts.forEach { artifact ->
+                                Text(
+                                    "↓  ${artifact.name}",
+                                    color = AccentBright,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable {
+                                        runCatching { uriHandler.openUri(artifact.downloadUrl) }
+                                    }.padding(vertical = 4.dp)
+                                )
+                            }
                             Text(
                                 if (isRussian) "Обновить статус" else "Refresh status",
                                 color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold,
@@ -530,6 +545,7 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                                             val latest = ProjectApi.getProject(jobId)
                                             jobStatus = latest.status
                                             requestStatus = latest.message
+                                            artifacts = latest.artifacts
                                         } catch (error: Exception) {
                                             requestStatus = error.message ?: "API request failed"
                                         }
