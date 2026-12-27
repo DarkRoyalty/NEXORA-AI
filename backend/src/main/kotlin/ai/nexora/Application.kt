@@ -18,6 +18,15 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.net.HttpURLConnection
+import java.net.URL
 import redis.clients.jedis.JedisPool
 import java.net.URI
 import java.time.Instant
@@ -62,6 +71,40 @@ private data class QueuedProject(
 
 private val json = Json { ignoreUnknownKeys = true }
 private val allowedFormats = setOf("DOCX", "PPTX", "XLSX", "PDF", "ZIP")
+
+private fun safeArtifactMetadata(raw: String?): JsonElement? = runCatching {
+    val items = json.parseToJsonElement(raw ?: "[]").jsonArray
+    JsonArray(items.mapNotNull { item ->
+        val name = item.jsonObject["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        buildJsonObject { put("name", JsonPrimitive(name)) }
+    })
+}.getOrNull()
+
+private fun requestShortLivedArtifactUrl(key: String): String {
+    val baseUrl = System.getenv("WORKERS_INTERNAL_URL") ?: "http://localhost:8090"
+    val internalToken = System.getenv("INTERNAL_API_TOKEN")?.takeIf { it.isNotBlank() }
+        ?: throw IllegalStateException("artifact_signing_unavailable")
+    val connection = (URL(baseUrl.removeSuffix("/") + "/internal/artifacts/sign").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 5000
+        readTimeout = 10000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Accept", "application/json")
+        setRequestProperty("X-Internal-Token", internalToken)
+    }
+    try {
+        val body = json.encodeToString(mapOf("key" to key))
+        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val response = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw IllegalStateException("artifact_signing_unavailable")
+        return json.parseToJsonElement(response).jsonObject["downloadUrl"]?.jsonPrimitive?.content ?: throw IllegalStateException("artifact_signing_unavailable")
+    } finally {
+        connection.disconnect()
+    }
+}
+
 
 private fun consumeRateLimit(
     redisPool: JedisPool,
@@ -318,7 +361,7 @@ fun main() {
                                 status = fields["status"] ?: "unknown",
                                 message = fields["message"] ?: "",
                                 createdAt = fields["createdAt"] ?: "",
-                                artifacts = runCatching { json.parseToJsonElement(fields["artifacts"] ?: "[]") }.getOrNull()
+                                artifacts = safeArtifactMetadata(fields["artifacts"])
                             )
                         }
                     }
@@ -379,9 +422,7 @@ fun main() {
                         status = fields["status"] ?: "unknown",
                         message = fields["message"] ?: "",
                         createdAt = fields["createdAt"] ?: "",
-                        artifacts = runCatching {
-                            json.parseToJsonElement(fields["artifacts"] ?: "[]")
-                        }.getOrNull()
+                        artifacts = safeArtifactMetadata(fields["artifacts"])
                     )
                 )
             }
