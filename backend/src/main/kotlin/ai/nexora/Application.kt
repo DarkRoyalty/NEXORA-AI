@@ -354,7 +354,7 @@ fun main() {
                                 "versionNumber" to "1"
                             )
                         )
-                        redis.hset("nexora:project:${job.id}", mapOf("ownerId" to user.id, "currentVersionId" to job.id, "createdAt" to job.createdAt))
+                        redis.hset("nexora:project:${job.id}", mapOf("ownerId" to user.id, "currentVersionId" to job.id, "currentVersionNumber" to "1", "createdAt" to job.createdAt))
                         redis.zadd("nexora:project:${job.id}:versions", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
                         redis.zadd("nexora:user:${user.id}:projects", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
                         redis.lpush(
@@ -576,7 +576,7 @@ fun main() {
                             version["ownerId"] != user.id || version["rootProjectId"] != rootId || version["status"] != "completed") {
                             false
                         } else {
-                            redis.hset("nexora:project:$rootId", "currentVersionId", versionId)
+                            redis.hset("nexora:project:$rootId", mapOf("currentVersionId" to versionId, "currentVersionNumber" to (version["versionNumber"] ?: "1")) )
                             true
                         }
                     }
