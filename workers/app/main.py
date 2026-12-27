@@ -199,11 +199,11 @@ def _validate_edited_content(content: object) -> dict:
             if "alignment" in cell_style:
                 require_text(cell_style["alignment"], f"sheets[{index}].alignment", 8)
                 if cell_style["alignment"] not in ("left", "center", "right"):
-                    raise HTTPException(status_code=422, detail="Invalid cell alignment")
+                    raise ValueError("Invalid cell alignment")
             if "dataType" in cell_style:
                 require_text(cell_style["dataType"], f"sheets[{index}].dataType", 16)
                 if cell_style["dataType"] not in ("auto", "text", "number", "date", "formula"):
-                    raise HTTPException(status_code=422, detail="Invalid cell data type")
+                    raise ValueError("Invalid cell data type")
             for color_key in ("fillColor", "fontColor"):
                 if color_key in cell_style and (not isinstance(cell_style[color_key], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", cell_style[color_key])):
                     raise ValueError(f"Edited workbook {color_key} is invalid")
