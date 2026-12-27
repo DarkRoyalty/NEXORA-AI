@@ -392,7 +392,7 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                             run.font.italic = design["bodyItalic"]
                             run.font.color.rgb = _rgb(design["textColor"])
             slide_table = item["table"]
-            if slide_table["headers"] and slide_table["rows"]:
+            if slide_table["headers"]:
                 table_rows = [slide_table["headers"]] + slide_table["rows"]
                 table_top = Inches(4.85) if item["charts"] else Inches(2.0)
                 table_height = Inches(2.0) if item["charts"] else Inches(4.5)
