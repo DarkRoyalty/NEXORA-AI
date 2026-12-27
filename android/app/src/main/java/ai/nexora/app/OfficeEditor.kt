@@ -1,5 +1,16 @@
 package ai.nexora.app
 
+import android.content.Context
+import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.BasicTextField
@@ -460,6 +471,15 @@ fun OfficeEditorDialog(
                                             }
                                         }
                                     }
+                                    OfficeImageEditor(
+                                        image = section.optJSONObject("image"),
+                                        isRussian = isRussian,
+                                        maximumWidth = 6.0f,
+                                        defaultAlignment = "center",
+                                        onImageSelected = { data -> updateObjectArray("sections", index) { it.put("image", JSONObject().put("data", data).put("alt", section.optString("heading")).put("width", 4.5).put("alignment", "center").put("crop", false)) } },
+                                        onImageUpdate = { key, value -> updateObjectArray("sections", index) { item -> val image = item.optJSONObject("image") ?: JSONObject(); image.put(key, value); item.put("image", image) } },
+                                        onRemove = { updateObjectArray("sections", index) { it.put("image", JSONObject()) } }
+                                    )
                                 }
                             }
                             EditorAction(if (isRussian) "+ Добавить раздел" else "+ Add section") { addObject("sections", JSONObject().put("heading", if (isRussian) "Новый раздел" else "New section").put("body", JSONArray())) }
@@ -482,6 +502,15 @@ fun OfficeEditorDialog(
                                         updateObjectArray("slides", index) { it.put("bullets", list) }
                                     }, height = 130)
                                     EditorField(if (isRussian) "Заметки докладчика" else "Speaker notes", slide.optString("notes"), { value -> updateObjectArray("slides", index) { it.put("notes", value) } }, height = 100)
+                                    OfficeImageEditor(
+                                        image = slide.optJSONObject("image"),
+                                        isRussian = isRussian,
+                                        maximumWidth = 4.5f,
+                                        defaultAlignment = "right",
+                                        onImageSelected = { data -> updateObjectArray("slides", index) { it.put("image", JSONObject().put("data", data).put("alt", slide.optString("title")).put("width", 3.8).put("alignment", "right").put("crop", false)) } },
+                                        onImageUpdate = { key, value -> updateObjectArray("slides", index) { item -> val image = item.optJSONObject("image") ?: JSONObject(); image.put(key, value); item.put("image", image) } },
+                                        onRemove = { updateObjectArray("slides", index) { it.put("image", JSONObject()) } }
+                                    )
                                     val slideTable = slide.optJSONObject("table") ?: JSONObject()
                                     val slideTableHeaders = slideTable.optJSONArray("headers") ?: JSONArray()
                                     Text(if (isRussian) "Редактируемая таблица PowerPoint" else "Editable PowerPoint table", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
@@ -902,6 +931,105 @@ fun OfficeEditorDialog(
             }
         }
     }
+}
+
+
+@Composable
+private fun OfficeImageEditor(
+    image: JSONObject?,
+    isRussian: Boolean,
+    maximumWidth: Float,
+    defaultAlignment: String,
+    onImageSelected: (String) -> Unit,
+    onImageUpdate: (String, Any) -> Unit,
+    onRemove: () -> Unit
+) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) compressOfficeImage(context, uri)?.let(onImageSelected)
+    }
+    val data = image?.optString("data").orEmpty()
+    val width = image?.optDouble("width", if (maximumWidth > 5f) 4.5 else 3.8)?.toFloat()?.coerceIn(1.5f, maximumWidth) ?: if (maximumWidth > 5f) 4.5f else 3.8f
+    val alignment = image?.optString("alignment", defaultAlignment) ?: defaultAlignment
+    val crop = image?.optBoolean("crop", false) ?: false
+    val preview = remember(data) {
+        runCatching {
+            val encoded = data.substringAfter(",", "")
+            if (encoded.isBlank()) null else {
+                val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        }.getOrNull()
+    }
+    ColumnEditor {
+        Text(if (isRussian) "Изображение" else "Image", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        if (data.isBlank()) {
+            EditorAction(if (isRussian) "+ Добавить из галереи" else "+ Add from gallery") { launcher.launch("image/*") }
+        } else {
+            if (preview != null) {
+                Image(
+                    bitmap = preview.asImageBitmap(),
+                    contentDescription = image?.optString("alt").orEmpty(),
+                    modifier = Modifier.fillMaxWidth().height(150.dp),
+                    contentScale = if (crop) ContentScale.Crop else ContentScale.Fit
+                )
+            }
+            EditorField(if (isRussian) "Описание изображения" else "Image description", image?.optString("alt").orEmpty(), { onImageUpdate("alt", it.take(180)) }, height = 52)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EditorAction("−") { onImageUpdate("width", (width - 0.25f).coerceAtLeast(1.5f).toDouble()) }
+                Text((if (isRussian) "Ширина: " else "Width: ") + String.format("%.2f", width) + "″", color = EditorMuted, fontSize = 10.sp)
+                EditorAction("+") { onImageUpdate("width", (width + 0.25f).coerceAtMost(maximumWidth).toDouble()) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                EditorAction((if (isRussian) "Позиция: " else "Position: ") + when (alignment) { "left" -> if (isRussian) "Слева" else "Left"; "center" -> if (isRussian) "По центру" else "Center"; else -> if (isRussian) "Справа" else "Right" }) {
+                    onImageUpdate("alignment", when (alignment) { "left" -> "center"; "center" -> "right"; else -> "left" })
+                }
+                EditorAction(if (crop) (if (isRussian) "✓ Обрезка" else "✓ Crop") else (if (isRussian) "Обрезка" else "Crop")) { onImageUpdate("crop", !crop) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EditorAction(if (isRussian) "Заменить" else "Replace") { launcher.launch("image/*") }
+                EditorAction(if (isRussian) "Удалить" else "Remove") { onRemove() }
+            }
+        }
+    }
+}
+
+private fun compressOfficeImage(context: Context, uri: Uri): String? {
+    val source = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val bytes = stream.readBytes()
+            if (bytes.size > 18 * 1024 * 1024) return null
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+    }.getOrNull() ?: return null
+    if (source.width < 1 || source.height < 1 || source.width.toLong() * source.height.toLong() > 30_000_000L) {
+        source.recycle()
+        return null
+    }
+    var bitmap = source
+    while (true) {
+        var encoded: ByteArray? = null
+        for (quality in listOf(82, 72, 62, 52, 44)) {
+            val output = java.io.ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+            if (output.size() <= 380_000) {
+                encoded = output.toByteArray()
+                break
+            }
+        }
+        if (encoded != null) {
+            if (bitmap !== source) bitmap.recycle()
+            source.recycle()
+            return "data:image/jpeg;base64," + Base64.encodeToString(encoded, Base64.NO_WRAP)
+        }
+        if (bitmap.width <= 640 || bitmap.height <= 640) break
+        val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * 0.78f).toInt().coerceAtLeast(1), (bitmap.height * 0.78f).toInt().coerceAtLeast(1), true)
+        if (bitmap !== source) bitmap.recycle()
+        bitmap = scaled
+    }
+    if (bitmap !== source) bitmap.recycle()
+    source.recycle()
+    return null
 }
 
 @Composable
