@@ -75,9 +75,13 @@ Returns the latest 50 projects owned by the authenticated account, newest first.
 
 ### GET /projects/{id}
 
-Returns the latest state of the job only when the authenticated account owns it. An unknown project and a project belonging to another account both return HTTP 404. Invalid UUIDs return HTTP 400.
+Returns the latest project details, including the brief, status, formats and artifact names, only when the authenticated account owns it. An unknown project and a project belonging to another account both return HTTP 404. Invalid UUIDs return HTTP 400.
 
-Current states include `queued`, `awaiting_provider`, `generating_content`, `creating_files`, `completed` and `failed`. Completed jobs may include artifact names and time-limited signed download URLs.
+### GET /projects/{id}/artifacts/{index}/download-url
+
+Checks the authenticated account and project ownership before asking the internal worker to mint a five-minute S3-compatible signed URL for the selected artifact. The response is `{"downloadUrl":"https://...","expiresIn":300}`. Stored object keys and pre-generated URLs are not exposed in project responses. The returned URL is still a bearer link while valid and should not be shared.
+
+Current states include `queued`, `awaiting_provider`, `generating_content`, `creating_files`, `completed` and `failed`. Completed jobs include artifact names only; object keys and signed URLs are not returned in project responses.
 
 ## Rate limits
 
@@ -86,9 +90,10 @@ Current development limits per direct client connection address:
 - Login: 10 requests/minute.
 - Project creation: 10 requests/minute.
 - Project list and status reads: 120 requests/minute.
+- Artifact URL requests: 30 requests/minute.
 
 Exceeding a limit returns HTTP 429 and `Retry-After: 60`. If Redis is unavailable, rate-limited operations fail closed.
 
 ## Operational and security notes
 
-PostgreSQL stores account and session records. Redis stores project job metadata and the worker queue. The API does not expose provider keys to Android. The current authentication implementation is a development baseline: email verification, password reset, refresh-token rotation, durable project records, account quotas, billing, and authenticated artifact download authorization remain future work.
+PostgreSQL stores account and session records. Redis stores project job metadata and the worker queue. The API does not expose provider keys to Android. The current authentication implementation is a development baseline: email verification, password reset, refresh-token rotation, durable project records, account quotas, billing, and the owner-authorized short-lived download URL flow is implemented; the signed URL itself remains a bearer link for five minutes.
