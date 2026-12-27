@@ -366,3 +366,46 @@ def test_office_editor_rejects_invalid_workbook_chart():
         }
         with pytest.raises(ValueError, match=message):
             worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_rejects_workbook_charts_without_real_data():
+    cases = [
+        (
+            [["Month", "Revenue"], ["Jan", "10"]],
+            {"type": "bar", "categoryColumn": "A", "valueColumns": ["B"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 3},
+            "exceeds available sheet data",
+        ),
+        (
+            [["Month", "Revenue"], ["Jan", "10"], ["Feb", "not-a-number"]],
+            {"type": "bar", "categoryColumn": "A", "valueColumns": ["B"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 3},
+            "values must be numeric",
+        ),
+        (
+            [["Month", "Revenue"], ["Jan", "10"], ["", "12"]],
+            {"type": "line", "categoryColumn": "A", "valueColumns": ["B"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 3},
+            "category data is missing",
+        ),
+        (
+            [["Month", "Revenue", "Costs"], ["Jan", "10", "4"], ["Feb", "12", "5"]],
+            {"type": "pie", "categoryColumn": "A", "valueColumns": ["B", "C"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 3},
+            "pie chart requires exactly one value column",
+        ),
+        (
+            [["Month", "Revenue"], ["Jan", "10"], ["Feb"]],
+            {"type": "bar", "categoryColumn": "A", "valueColumns": ["B"], "headerRow": 1, "firstDataRow": 2, "lastDataRow": 3},
+            "value data is missing",
+        ),
+    ]
+    for rows, chart, message in cases:
+        payload = {
+            "id": "xlsx-chart-data-invalid",
+            "description": "Reject chart definitions without valid backing data",
+            "formats": ["XLSX"],
+            "editedContent": {
+                "title": "Sales",
+                "summary": "Test",
+                "sheets": [{"name": "Sales", "rows": rows, "charts": [chart]}],
+            },
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
