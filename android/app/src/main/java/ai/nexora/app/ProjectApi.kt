@@ -15,7 +15,8 @@ data class ProjectJobDto(
     val status: String,
     val message: String,
     val formats: List<String>,
-    val artifacts: List<ArtifactDto> = emptyList()
+    val artifacts: List<ArtifactDto> = emptyList(),
+    val createdAt: String = ""
 )
 
 data class AuthSessionDto(
@@ -57,6 +58,13 @@ object ProjectApi {
         parseProject(requestText("/v1/projects/$id", "GET", null, authenticated = true))
     }
 
+    suspend fun listProjects(): List<ProjectJobDto> = withContext(Dispatchers.IO) {
+        val response = JSONArray(requestText("/v1/projects", "GET", null, authenticated = true))
+        (0 until response.length()).mapNotNull { index ->
+            response.optJSONObject(index)?.let { parseProject(it.toString()) }
+        }
+    }
+
     private suspend fun authenticate(path: String, email: String, password: String): AuthSessionDto =
         withContext(Dispatchers.IO) {
             val payload = JSONObject()
@@ -87,7 +95,8 @@ object ProjectApi {
                         ArtifactDto(item.optString("name"), item.optString("downloadUrl"))
                     }
                 }
-            } ?: emptyList()
+            } ?: emptyList(),
+            createdAt = json.optString("createdAt")
         )
     }
 
