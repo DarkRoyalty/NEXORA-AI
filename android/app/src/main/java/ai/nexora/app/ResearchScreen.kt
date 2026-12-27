@@ -157,9 +157,7 @@ fun ResearchScreen(isRussian: Boolean) {
                             }
                         }
                     },
-                    onOpen = { runCatching { uriHandler.openUri(source.url) } },
-                    isSelected = source.doi in selectedDois,
-                    onSelect = { selectedDois = if (source.doi in selectedDois) selectedDois - source.doi else selectedDois + source.doi }
+                    onOpen = { runCatching { uriHandler.openUri(source.url) } }
                 )
             }
         }
@@ -329,7 +327,9 @@ fun ResearchScreen(isRussian: Boolean) {
                                 .onFailure { message = it.message ?: "Collection update failed" }
                         }
                     },
-                    onOpen = { runCatching { uriHandler.openUri(source.url) } }
+                    onOpen = { runCatching { uriHandler.openUri(source.url) } },
+                    isSelected = source.doi in selectedDois,
+                    onSelect = { selectedDois = if (source.doi in selectedDois) selectedDois - source.doi else selectedDois + source.doi }
                 )
             }
         }
