@@ -24,6 +24,29 @@ def _client():
     )
 
 
+
+def create_download_url(key: str, expires_in: int = 300) -> str:
+    """Create a short-lived URL for a previously stored project artifact."""
+    if not key.startswith("projects/") or ".." in key.split("/"):
+        raise ValueError("Invalid artifact key")
+    endpoint = os.getenv("S3_PUBLIC_ENDPOINT", "").strip() or os.getenv("S3_ENDPOINT", "http://minio:9000")
+    parsed = urlparse(endpoint)
+    signing_client = boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id=os.getenv("S3_ACCESS_KEY", "minio"),
+        aws_secret_access_key=os.getenv("S3_SECRET_KEY", ""),
+        region_name=os.getenv("S3_REGION", "us-east-1"),
+        use_ssl=parsed.scheme == "https",
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+    )
+    return signing_client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": os.getenv("S3_BUCKET", "nexora-dev"), "Key": key},
+        ExpiresIn=max(60, min(expires_in, 600)),
+    )
+
+
 def upload_artifacts(job_id: str, paths: list[Path]) -> list[dict[str, str]]:
     bucket = os.getenv("S3_BUCKET", "nexora-dev")
     client = _client()
