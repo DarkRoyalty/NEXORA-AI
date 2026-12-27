@@ -7,7 +7,7 @@ AI Office & Document Generation Platform.
 - Kotlin/Ktor API and Redis-backed project queue
 - Python worker with a server-side OpenAI-compatible provider gateway
 - Editable DOCX, PPTX, XLSX, PDF and ZIP artifact generation
-- S3-compatible MinIO storage with one-hour signed download links
+- S3-compatible MinIO storage with on-demand five-minute signed download links
 - PostgreSQL, Redis and MinIO local infrastructure foundations
 
 ## Repository layout
@@ -42,9 +42,10 @@ The Android debug build targets the Android emulator host at `http://10.0.2.2:80
 - `POST /v1/auth/logout` — revokes the bearer session.
 - `POST /v1/projects` — requires a bearer token, validates a project brief, stores its owner ID and enqueues it.
 - `GET /v1/projects` — requires a bearer token and returns the latest 50 projects owned by that account, newest first.
-- `GET /v1/projects/{id}` — requires a bearer token and returns a project only to its owner, including artifact metadata and signed download URLs.
+- `GET /v1/projects/{id}` — requires a bearer token and returns project details and artifact names only to the owner.
+- `GET /v1/projects/{id}/artifacts/{index}/download-url` — checks the bearer session and project owner, then asks the internal worker to mint a five-minute signed S3 URL.
 
-Initial abuse controls: Redis-backed per-client limits of 5 registrations/minute, 10 login attempts/minute, 10 project-creation requests/minute and 120 project list/status reads per minute. Account passwords are BCrypt-hashed; session tokens are random opaque values and only their SHA-256 hashes are stored in PostgreSQL. Sessions expire after 30 days and can be revoked by logout. Project list membership is indexed per account in Redis; list results are re-checked against the stored owner ID. Project status reads enforce owner matching and return 404 for another user's project. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys.
+Initial abuse controls: Redis-backed per-client limits of 5 registrations/minute, 10 login attempts/minute, 10 project-creation requests/minute and 120 project list/status reads per minute and 30 artifact URL requests per minute. Account passwords are BCrypt-hashed; session tokens are random opaque values and only their SHA-256 hashes are stored in PostgreSQL. Sessions expire after 30 days and can be revoked by logout. Project list membership is indexed per account in Redis; list results are re-checked against the stored owner ID. Project detail and artifact URL routes enforce owner matching and return 404 for another user's project. The API does not expose stored S3 keys or pre-generated URLs in project responses. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys.
 
 Registration and login accept JSON with `email` and `password`. Passwords must contain at least 12 characters and no more than 72 UTF-8 bytes (BCrypt limit). The returned `accessToken` must be sent as `Authorization: Bearer <token>` for project endpoints. The token is a secret and must be stored only in secure client storage.
 
@@ -64,15 +65,15 @@ Project creation example:
 2. The configured AI provider produces structured document content (title, report sections, presentation slides and spreadsheet data).
 3. The generation pipeline creates editable DOCX, PPTX and XLSX files, a PDF report, and/or a ZIP bundle.
 4. Files are uploaded to MinIO/S3-compatible storage.
-5. The job is marked `completed`; the API returns signed links that expire after one hour.
+5. The job is marked `completed`; artifact metadata stores object keys only. After an owner-authorized request, the worker creates a signed URL valid for five minutes.
 
 The generator creates office file structures from AI output; it does not yet include advanced layout editing, charts/diagrams, source verification or web research retrieval. Research output must not invent sources, DOI identifiers or citations. Those capabilities require separate verified retrieval and validation stages.
 
 ## Current limitations and security
 
 - Provider access requires operator-supplied server-side credentials; no provider key is bundled in the APK.
-- Authentication and project ownership are now implemented as a development baseline, but the API is not yet production-ready. Email verification, password reset, refresh-token rotation, account recovery/deletion, per-account quotas, billing enforcement, durable database-backed job records, artifact lifecycle policies, download authorization beyond owner-only status responses, and production observability remain outstanding.
-- Signed links are currently one hour long. Configure `S3_PUBLIC_ENDPOINT` to a host reachable by the user downloading the file.
+- Authentication and project ownership are now implemented as a development baseline, but the API is not yet production-ready. Email verification, password reset, refresh-token rotation, account recovery/deletion, per-account quotas, billing enforcement, durable database-backed job records, artifact lifecycle policies, project detail and artifact URL authorization, and production observability remain outstanding.
+- Signed links are minted on demand and expire after five minutes. They remain bearer links during that short window, so do not share them. `INTERNAL_API_TOKEN` must be a strong random secret shared only by the API and worker containers. Configure `S3_PUBLIC_ENDPOINT` to a host reachable by the user downloading the file.
 - This is not a public production service until deployed and secured.
 
 See [the roadmap](docs/ROADMAP.md) and [the project workflow contract](contracts/openapi/PROJECT_WORKFLOW.md).
