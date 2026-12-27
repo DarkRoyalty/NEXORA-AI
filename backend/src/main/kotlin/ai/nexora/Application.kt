@@ -276,12 +276,57 @@ fun main() {
                                 "createdAt" to job.createdAt
                             )
                         )
+                        redis.zadd("nexora:user:${user.id}:projects", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
                         redis.lpush("nexora:jobs", json.encodeToString(queued))
                     }
                     call.respond(HttpStatusCode.Accepted, job)
                 } catch (_: Exception) {
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "queue_unavailable"))
                 }
+            }
+
+            get("/v1/projects") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@get
+                }
+
+                val clientKey = rateLimitKey("list-projects", call.request.local.remoteAddress)
+                val allowed = try {
+                    consumeRateLimit(redisPool, clientKey, limit = 120)
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                    return@get
+                }
+                if (!allowed) {
+                    call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                    return@get
+                }
+
+                val projects = try {
+                    redisPool.resource.use { redis ->
+                        redis.zrevrange("nexora:user:${user.id}:projects", 0, 49).mapNotNull { projectId ->
+                            val fields = redis.hgetAll("nexora:job:$projectId")
+                            if (fields.isNullOrEmpty() || fields["ownerId"] != user.id) null else ProjectJob(
+                                id = fields["id"] ?: projectId,
+                                name = fields["name"] ?: "",
+                                description = fields["description"] ?: "",
+                                formats = runCatching { json.decodeFromString<List<String>>(fields["formats"] ?: "[]") }.getOrDefault(emptyList()),
+                                status = fields["status"] ?: "unknown",
+                                message = fields["message"] ?: "",
+                                createdAt = fields["createdAt"] ?: "",
+                                artifacts = runCatching { json.parseToJsonElement(fields["artifacts"] ?: "[]") }.getOrNull()
+                            )
+                        }
+                    }
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "project_list_unavailable"))
+                    return@get
+                }
+                call.respond(projects)
             }
 
             get("/v1/projects/{id}") {
