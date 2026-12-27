@@ -35,7 +35,19 @@ def upload_artifacts(job_id: str, paths: list[Path]) -> list[dict[str, str]]:
     for path in paths:
         key = f"projects/{job_id}/{path.name}"
         client.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": _content_type(path)})
-        url = client.generate_presigned_url(
+        public_endpoint = os.getenv("S3_PUBLIC_ENDPOINT", "").strip()
+        signing_client = client
+        if public_endpoint:
+            parsed = urlparse(public_endpoint)
+            signing_client = boto3.client(
+                "s3", endpoint_url=public_endpoint,
+                aws_access_key_id=os.getenv("S3_ACCESS_KEY", "minio"),
+                aws_secret_access_key=os.getenv("S3_SECRET_KEY", ""),
+                region_name=os.getenv("S3_REGION", "us-east-1"),
+                use_ssl=parsed.scheme == "https",
+                config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            )
+        url = signing_client.generate_presigned_url(
             "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=3600
         )
         result.append({"name": path.name, "key": key, "downloadUrl": url})
