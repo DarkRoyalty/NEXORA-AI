@@ -327,6 +327,7 @@ private fun ResearchSourceCard(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("DOI", color = ResearchBright, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Text(source.doi, color = ResearchMuted, fontSize = 10.sp, modifier = Modifier.weight(1f).clickable { onOpen() })
+            if (source.collection.isNotBlank()) Text("• ${source.collection}", color = ResearchBright, fontSize = 9.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(actionLabel, color = ResearchBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onAction() }.padding(vertical = 3.dp))
