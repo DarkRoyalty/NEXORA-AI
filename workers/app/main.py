@@ -224,6 +224,25 @@ def _validate_edited_content(content: object) -> dict:
             last_data_row = chart.get("lastDataRow", 10)
             if any(isinstance(row, bool) or not isinstance(row, int) for row in (header_row, first_data_row, last_data_row)) or not (1 <= header_row < first_data_row <= last_data_row <= 500):
                 raise ValueError("Edited workbook chart row range is invalid")
+            if last_data_row > len(rows):
+                raise ValueError("Edited workbook chart row range exceeds available sheet data")
+            if chart.get("type", "bar") == "pie" and len(value_columns) != 1:
+                raise ValueError("Edited workbook pie chart requires exactly one value column")
+            category_index = column_number(category_column) - 1
+            value_indexes = [column_number(column) - 1 for column in value_columns]
+            for row_number in range(first_data_row, last_data_row + 1):
+                row = rows[row_number - 1]
+                if category_index >= len(row) or not row[category_index].strip():
+                    raise ValueError("Edited workbook chart category data is missing")
+                for value_index in value_indexes:
+                    if value_index >= len(row):
+                        raise ValueError("Edited workbook chart value data is missing")
+                    try:
+                        numeric_value = float(row[value_index].strip())
+                    except (TypeError, ValueError):
+                        raise ValueError("Edited workbook chart values must be numeric") from None
+                    if not __import__("math").isfinite(numeric_value):
+                        raise ValueError("Edited workbook chart values must be finite")
         cell_styles = sheet.get("cellStyles", [])
         if not isinstance(cell_styles, list) or len(cell_styles) > 500:
             raise ValueError("Edited workbook cell styles are invalid")
