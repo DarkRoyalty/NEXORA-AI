@@ -16,6 +16,7 @@ object OfficeBinaryParser {
     private const val MAX_ENTRIES = 1500
     private const val MAX_ENTRY_BYTES = 16 * 1024 * 1024
     private const val MAX_TOTAL_XML_BYTES = 80 * 1024 * 1024
+    private const val MAX_TOTAL_ARCHIVE_BYTES = 120L * 1024L * 1024L
 
     fun parse(file: File, fileName: String): String {
         val entries = readXmlEntries(file)
@@ -32,7 +33,8 @@ object OfficeBinaryParser {
     private fun readXmlEntries(file: File): Map<String, String> {
         require(file.isFile && file.length() in 1..(100L * 1024L * 1024L)) { "invalid_office_file_size" }
         val result = LinkedHashMap<String, String>()
-        var total = 0L
+        var totalXml = 0L
+        var totalExpanded = 0L
         var count = 0
         ZipInputStream(file.inputStream().buffered()).use { zip ->
             while (true) {
@@ -40,22 +42,24 @@ object OfficeBinaryParser {
                 count++
                 require(count <= MAX_ENTRIES) { "office_archive_has_too_many_entries" }
                 val name = entry.name
-                if (!entry.isDirectory && name.endsWith(".xml", ignoreCase = true) &&
-                    !name.startsWith("/") && !name.split('/').contains("..")
-                ) {
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var entryBytes = 0
-                    while (true) {
-                        val read = zip.read(buffer)
-                        if (read < 0) break
-                        entryBytes += read
-                        total += read
-                        require(entryBytes <= MAX_ENTRY_BYTES && total <= MAX_TOTAL_XML_BYTES) { "office_archive_expansion_limit" }
+                val safeName = !name.startsWith("/") && !name.split('/').contains("..")
+                val keepXml = !entry.isDirectory && safeName && name.endsWith(".xml", ignoreCase = true)
+                val output = if (keepXml) java.io.ByteArrayOutputStream() else null
+                val buffer = ByteArray(8192)
+                var entryBytes = 0L
+                while (true) {
+                    val read = zip.read(buffer)
+                    if (read < 0) break
+                    entryBytes += read
+                    totalExpanded += read
+                    require(totalExpanded <= MAX_TOTAL_ARCHIVE_BYTES) { "office_archive_expansion_limit" }
+                    if (output != null) {
+                        totalXml += read
+                        require(entryBytes <= MAX_ENTRY_BYTES && totalXml <= MAX_TOTAL_XML_BYTES) { "office_xml_expansion_limit" }
                         output.write(buffer, 0, read)
                     }
-                    result[name] = output.toString(Charsets.UTF_8.name())
                 }
+                if (output != null) result[name] = output.toString(Charsets.UTF_8.name())
                 zip.closeEntry()
             }
         }
