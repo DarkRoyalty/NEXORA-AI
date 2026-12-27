@@ -1,24 +1,35 @@
 import asyncio
 import json
 import os
+import tempfile
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
 import redis
 from fastapi import FastAPI
 
-from app.ai_gateway import AISettings, provider_status
+from app.ai_gateway import AIGateway, AISettings, provider_status
+from app.artifact_store import upload_artifacts
+from app.generation_pipeline import generate_artifacts
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
 redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
+SYSTEM_PROMPT = """You are NEXORA AI, a professional office-document author.
+Return only a JSON object with keys: title (string), summary (string),
+sections (array of {heading:string, body:array of paragraph strings}),
+slides (array of {title:string, bullets:array of strings, notes:string}),
+sheets (array of {name:string, rows:array of arrays of cell values}).
+Create accurate, coherent, useful material based on the user's brief. Never invent
+sources, DOI identifiers, quotations, statistics, or citations. If research evidence
+is not supplied, clearly qualify uncertain claims and do not fabricate references.
+Populate sections for reports, slides for presentations, and sheets for spreadsheets.
+Keep the response valid JSON and do not include markdown fences."""
+
 
 def process_project_message(raw_payload: str) -> tuple[str, str, str]:
-    """Validate a queued request and expose the next honest pipeline state.
-
-    Actual model generation is deliberately not simulated. The job remains
-    awaiting_provider until an AI provider and generation pipeline are configured.
-    """
+    """Validate a queued request and report honest readiness state."""
     payload = json.loads(raw_payload)
     job_id = payload["id"]
     if not payload.get("description") or not payload.get("formats"):
@@ -26,7 +37,56 @@ def process_project_message(raw_payload: str) -> tuple[str, str, str]:
     settings = AISettings.from_env()
     if not settings.configured:
         return job_id, "awaiting_provider", "Request validated. AI generation provider is not configured yet."
-    return job_id, "awaiting_pipeline", "AI provider is configured. Document generation and artifact delivery are not connected yet."
+    return job_id, "ready_to_generate", "Request validated. Starting AI content generation."
+
+
+async def process_and_generate(raw_payload: str) -> None:
+    payload = json.loads(raw_payload)
+    job_id, status, message = process_project_message(raw_payload)
+    if status == "awaiting_provider":
+        await asyncio.to_thread(
+            redis_client.hset, f"nexora:job:{job_id}",
+            mapping={"status": status, "message": message},
+        )
+        return
+
+    await asyncio.to_thread(
+        redis_client.hset, f"nexora:job:{job_id}",
+        mapping={"status": "generating_content", "message": "AI is preparing structured document content."},
+    )
+    gateway = AIGateway()
+    prompt = (
+        f"Project name: {payload.get('name', 'NEXORA project')}\n"
+        f"Requested output formats: {', '.join(payload['formats'])}\n"
+        f"User brief:\n{payload['description']}"
+    )
+    content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
+
+    await asyncio.to_thread(
+        redis_client.hset, f"nexora:job:{job_id}",
+        mapping={"status": "creating_files", "message": "Creating editable office files."},
+    )
+    with tempfile.TemporaryDirectory(prefix=f"nexora-{job_id}-") as temp:
+        output_dir = Path(temp)
+        paths = await asyncio.to_thread(
+            generate_artifacts,
+            content=content,
+            formats=payload["formats"],
+            project_name=payload.get("name", "NEXORA project"),
+            output_dir=output_dir,
+        )
+        if not paths:
+            raise RuntimeError("No output files were generated")
+        artifacts = await asyncio.to_thread(upload_artifacts, job_id, paths)
+
+    await asyncio.to_thread(
+        redis_client.hset, f"nexora:job:{job_id}",
+        mapping={
+            "status": "completed",
+            "message": "Documents generated and stored. Download links expire after one hour.",
+            "artifacts": json.dumps(artifacts, ensure_ascii=False),
+        },
+    )
 
 
 async def queue_worker() -> None:
@@ -37,12 +97,7 @@ async def queue_worker() -> None:
                 continue
             _, raw_payload = item
             try:
-                job_id, status, message = process_project_message(raw_payload)
-                await asyncio.to_thread(
-                    redis_client.hset,
-                    f"nexora:job:{job_id}",
-                    mapping={"status": status, "message": message},
-                )
+                await process_and_generate(raw_payload)
             except Exception as exc:
                 try:
                     payload = json.loads(raw_payload)
@@ -51,7 +106,7 @@ async def queue_worker() -> None:
                         await asyncio.to_thread(
                             redis_client.hset,
                             f"nexora:job:{job_id}",
-                            mapping={"status": "failed", "message": f"Request validation failed: {exc}"},
+                            mapping={"status": "failed", "message": f"Generation failed: {str(exc)[:400]}"},
                         )
                 except Exception:
                     pass
@@ -72,7 +127,7 @@ async def lifespan(_: FastAPI):
             await task
 
 
-app = FastAPI(title="NEXORA Workers", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="NEXORA Workers", version="0.3.0", lifespan=lifespan)
 
 
 @app.get("/health")
