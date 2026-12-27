@@ -1,6 +1,7 @@
 package ai.nexora.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.horizontalScroll
@@ -578,22 +579,12 @@ fun OfficeEditorDialog(
                                                     modifier = Modifier.width(72.dp).height(38.dp).clickable { selectedCell = address }
                                                 ) {
                                                     if (selected) {
-                                                        OutlinedTextField(
+                                                        BasicTextField(
                                                             value = value,
                                                             onValueChange = { updateSheetCell(index, rowIndex, col, it) },
-                                                            modifier = Modifier.fillMaxSize(),
+                                                            modifier = Modifier.fillMaxSize().padding(horizontal = 5.dp, vertical = 9.dp),
                                                             singleLine = true,
-                                                            shape = RoundedCornerShape(6.dp),
-                                                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                                                focusedTextColor = Color(0xFF21152F),
-                                                                unfocusedTextColor = Color(0xFF21152F),
-                                                                focusedContainerColor = EditorAccent,
-                                                                unfocusedContainerColor = EditorAccent.copy(alpha = 0.9f),
-                                                                focusedBorderColor = EditorAccent,
-                                                                unfocusedBorderColor = EditorAccent
-                                                            ),
-                                                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.sp),
-                                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 5.dp, vertical = 2.dp)
+                                                            textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFF21152F), fontSize = 10.sp)
                                                         )
                                                     } else {
                                                         Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.padding(horizontal = 6.dp)) {
