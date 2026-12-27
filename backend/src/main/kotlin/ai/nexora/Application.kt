@@ -696,7 +696,10 @@ fun main() {
                                     runCatching { json.decodeFromString<GenerationEvent>(event) }.getOrNull()
                                 }
                             }
-                        }.getOrDefault(emptyList())
+                        }.getOrDefault(emptyList()),
+                        rootProjectId = fields["rootProjectId"] ?: id,
+                        versionNumber = fields["versionNumber"]?.toIntOrNull() ?: 1,
+                        sourceVersionId = fields["sourceVersionId"]
                     )
                 )
             }
