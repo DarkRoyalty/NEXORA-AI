@@ -46,6 +46,13 @@ data class CreateProjectRequest(
 )
 
 @Serializable
+data class GenerationEvent(
+    val status: String,
+    val message: String,
+    val createdAt: String
+)
+
+@Serializable
 data class ProjectJob(
     val id: String,
     val name: String,
@@ -54,7 +61,9 @@ data class ProjectJob(
     val status: String,
     val message: String,
     val createdAt: String,
-    val artifacts: JsonElement? = null
+    val artifacts: JsonElement? = null,
+    val preview: JsonElement? = null,
+    val history: List<GenerationEvent> = emptyList()
 )
 
 @Serializable
@@ -320,6 +329,10 @@ fun main() {
                             )
                         )
                         redis.zadd("nexora:user:${user.id}:projects", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
+                        redis.lpush(
+                            "nexora:job:${job.id}:history",
+                            json.encodeToString(GenerationEvent(job.status, job.message, job.createdAt))
+                        )
                         redis.lpush("nexora:jobs", json.encodeToString(queued))
                     }
                     call.respond(HttpStatusCode.Accepted, job)
@@ -473,7 +486,15 @@ fun main() {
                         status = fields["status"] ?: "unknown",
                         message = fields["message"] ?: "",
                         createdAt = fields["createdAt"] ?: "",
-                        artifacts = safeArtifactMetadata(fields["artifacts"])
+                        artifacts = safeArtifactMetadata(fields["artifacts"]),
+                        preview = fields["preview"]?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() },
+                        history = runCatching {
+                            redisPool.resource.use { redis ->
+                                redis.lrange("nexora:job:$id:history", 0, 49).mapNotNull { event ->
+                                    runCatching { json.decodeFromString<GenerationEvent>(event) }.getOrNull()
+                                }
+                            }
+                        }.getOrDefault(emptyList())
                     )
                 )
             }
