@@ -96,4 +96,4 @@ Exceeding a limit returns HTTP 429 and `Retry-After: 60`. If Redis is unavailabl
 
 ## Operational and security notes
 
-PostgreSQL stores account and session records. Redis stores project job metadata and the worker queue. The API does not expose provider keys to Android. The current authentication implementation is a development baseline: email verification, password reset, refresh-token rotation, durable project records, account quotas, billing, and the owner-authorized short-lived download URL flow is implemented; the signed URL itself remains a bearer link for five minutes.
+PostgreSQL stores account and session records. Redis stores project job metadata and the worker queue. The API does not expose provider keys to Android. The current authentication implementation is a development baseline. Email verification, password reset, refresh-token rotation, durable project records, account quotas and billing remain future work. Owner-authorized short-lived download URL issuance is implemented; the signed URL itself remains a bearer link for five minutes.
