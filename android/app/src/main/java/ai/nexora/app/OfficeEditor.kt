@@ -316,11 +316,97 @@ fun OfficeEditorDialog(
     val slides = content.optJSONArray("slides") ?: JSONArray()
     val tables = content.optJSONArray("tables") ?: JSONArray()
     val sheets = content.optJSONArray("sheets") ?: JSONArray()
-    val tabs = listOf("document", "slides", "tables", "sheets", "style")
+    val tabs = listOf("document", "slides", "tables", "sheets", "sources", "style")
     fun mutate(block: (JSONObject) -> Unit) {
         val updated = JSONObject(draft)
         block(updated)
         draft = updated.toString()
+    }
+    fun insertResearchSources(selected: List<ResearchSourceDto>) {
+        if (selected.isEmpty()) return
+        mutate { root ->
+            val allSources = root.optJSONArray("sources") ?: JSONArray()
+            val byDoi = linkedMapOf<String, JSONObject>()
+            for (index in 0 until allSources.length()) {
+                val item = allSources.optJSONObject(index) ?: continue
+                val doi = item.optString("doi").lowercase()
+                if (doi.isNotBlank()) byDoi[doi] = JSONObject(item.toString())
+            }
+            selected.forEach { source ->
+                if (source.doi.isNotBlank()) {
+                    byDoi[source.doi.lowercase()] = JSONObject()
+                        .put("title", source.title)
+                        .put("authors", JSONArray(source.authors))
+                        .put("year", source.year)
+                        .put("containerTitle", source.containerTitle)
+                        .put("publisher", source.publisher)
+                        .put("type", source.type)
+                        .put("doi", source.doi)
+                        .put("url", source.url)
+                        .put("metadataVerified", source.metadataVerified)
+                        .put("verificationProvider", source.verificationProvider)
+                }
+            }
+            val sources = byDoi.values.toList()
+            root.put("sources", JSONArray(sources))
+            val citations = sources.mapIndexed { index, source ->
+                val authorArray = source.optJSONArray("authors") ?: JSONArray()
+                val authors = (0 until authorArray.length()).joinToString(", ") { authorArray.optString(it) }.ifBlank { "Author not listed" }
+                val year = source.optString("year").ifBlank { "n.d." }
+                val venue = source.optString("containerTitle").ifBlank { source.optString("publisher").ifBlank { "Publication metadata" } }
+                "[${index + 1}] $authors ($year). ${source.optString("title")}. $venue. ${source.optString("url")}"
+            }
+
+            val sectionArray = root.optJSONArray("sections") ?: JSONArray()
+            val rebuiltSections = JSONArray()
+            var referencesAdded = false
+            for (index in 0 until sectionArray.length()) {
+                val section = sectionArray.optJSONObject(index) ?: continue
+                if (section.optString("heading").equals("Verified references", true) ||
+                    section.optString("heading").equals("Проверенные источники", true)
+                ) {
+                    if (!referencesAdded) {
+                        rebuiltSections.put(JSONObject().put("heading", "Verified references").put("body", JSONArray(citations)))
+                        referencesAdded = true
+                    }
+                } else rebuiltSections.put(section)
+            }
+            if (!referencesAdded) rebuiltSections.put(JSONObject().put("heading", "Verified references").put("body", JSONArray(citations)))
+            root.put("sections", rebuiltSections)
+
+            val slideArray = root.optJSONArray("slides") ?: JSONArray()
+            val rebuiltSlides = JSONArray()
+            for (index in 0 until slideArray.length()) {
+                val slide = slideArray.optJSONObject(index) ?: continue
+                if (!slide.optString("title").startsWith("References", true)) rebuiltSlides.put(slide)
+            }
+            for (start in citations.indices step 5) {
+                rebuiltSlides.put(JSONObject()
+                    .put("title", if (start == 0) "References" else "References (continued)")
+                    .put("bullets", JSONArray(citations.subList(start, minOf(start + 5, citations.size))))
+                    .put("notes", "Bibliographic metadata retrieved from Crossref. Metadata verification does not imply peer-review verification."))
+            }
+            root.put("slides", rebuiltSlides)
+
+            val sheetArray = root.optJSONArray("sheets") ?: JSONArray()
+            val rebuiltSheets = JSONArray()
+            for (index in 0 until sheetArray.length()) {
+                val sheet = sheetArray.optJSONObject(index) ?: continue
+                if (!sheet.optString("name").equals("Sources", true)) rebuiltSheets.put(sheet)
+            }
+            val rows = JSONArray().put(JSONArray(listOf("Title", "Authors", "Year", "Journal / Publisher", "DOI", "Metadata source")))
+            sources.forEach { source ->
+                val authors = source.optJSONArray("authors") ?: JSONArray()
+                rows.put(JSONArray().put(source.optString("title"))
+                    .put((0 until authors.length()).joinToString(", ") { authors.optString(it) })
+                    .put(source.optString("year"))
+                    .put(source.optString("containerTitle").ifBlank { source.optString("publisher") })
+                    .put(source.optString("doi"))
+                    .put(source.optString("verificationProvider", "Crossref")))
+            }
+            rebuiltSheets.put(JSONObject().put("name", "Sources").put("rows", rows))
+            root.put("sheets", rebuiltSheets)
+        }
     }
     fun replaceArray(key: String, array: JSONArray) = mutate { it.put(key, array) }
     fun updateObjectArray(key: String, index: Int, block: (JSONObject) -> Unit) {
@@ -619,6 +705,7 @@ fun OfficeEditorDialog(
                             "slides" -> if (isRussian) "Слайды" else "Slides"
                             "tables" -> if (isRussian) "Таблицы" else "Tables"
                             "sheets" -> if (isRussian) "Excel" else "Workbook"
+                            "sources" -> if (isRussian) "Источники" else "Sources"
                             else -> if (isRussian) "Стиль" else "Style"
                         }
                         Button(onClick = { tab = key }, colors = ButtonDefaults.buttonColors(containerColor = if (tab == key) EditorAccent else EditorPanel, contentColor = if (tab == key) Color(0xFF21152F) else EditorText), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
@@ -1263,6 +1350,12 @@ fun OfficeEditorDialog(
                                 }
                             }
                             EditorAction(if (isRussian) "+ Добавить лист" else "+ Add sheet") { addObject("sheets", JSONObject().put("name", "Sheet ${sheets.length() + 1}").put("rows", JSONArray())) }
+                        }
+                        "sources" -> {
+                            OfficeResearchSourcePicker(
+                                isRussian = isRussian,
+                                onInsert = { selected -> insertResearchSources(selected) }
+                            )
                         }
                         else -> {
                             val style = content.optJSONObject("style") ?: JSONObject()
