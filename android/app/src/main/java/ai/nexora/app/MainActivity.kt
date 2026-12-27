@@ -747,7 +747,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                                 }
                             }
                         }
-                        Divider(color = Stroke)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Stroke))
                         Text(if (isRussian) "Создать новую версию" else "Create a new version", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         OutlinedTextField(
                             value = revisionBrief,
