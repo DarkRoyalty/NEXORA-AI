@@ -317,3 +317,62 @@ def test_generates_docx_with_multiple_formatted_runs_in_one_paragraph(tmp_path: 
     assert paragraph.runs[2].italic is True
     assert paragraph.runs[2].underline is True
     assert str(paragraph.runs[2].font.color.rgb) == "1166AA"
+
+def test_research_inline_citations_and_formatted_bibliography_across_office_formats(tmp_path: Path):
+    from app.generation_pipeline import _normalise_content, _replace_inline_citations
+
+    source = {
+        "title": "A verified research title",
+        "authors": ["Ada Lovelace"],
+        "year": "2024",
+        "containerTitle": "Journal of Tests",
+        "publisher": "Example Publisher",
+        "doi": "10.1234/example",
+        "url": "https://doi.org/10.1234/example",
+    }
+    marker = "Evidence supports this result. {{cite:10.1234/example}}"
+    content = {
+        "title": "Research report",
+        "summary": "A source-backed summary.",
+        "citationStyle": "apa",
+        "sources": [source],
+        "sections": [{"heading": "Evidence", "body": [marker]}],
+        "slides": [{"title": "Findings", "bullets": [marker]}],
+        "sheets": [{"name": "Data", "rows": [["Metric", "Value"], ["Evidence", 1]]}],
+        "tables": [],
+    }
+
+    assert _replace_inline_citations(marker, [source], "apa").endswith("(Lovelace, 2024)")
+    assert _replace_inline_citations(marker, [source], "mla").endswith("(Lovelace)")
+    assert _replace_inline_citations(marker, [source], "chicago").endswith("(Lovelace 2024)")
+    assert _replace_inline_citations(marker, [source], "numeric").endswith("[1]")
+    normal = _normalise_content(content, "Research report")
+    assert normal["sections"][0]["body"][0].endswith("(Lovelace, 2024)")
+    assert normal["slides"][0]["bullets"][0].endswith("(Lovelace, 2024)")
+    assert "Ada Lovelace (2024)." in normal["references"][0]
+
+    paths = generate_artifacts(
+        content=content,
+        formats=["DOCX", "PPTX", "XLSX", "PDF"],
+        project_name="Research report",
+        output_dir=tmp_path,
+    )
+    docx_path = next(path for path in paths if path.suffix == ".docx")
+    doc = Document(docx_path)
+    doc_text = "\\n".join(paragraph.text for paragraph in doc.paragraphs)
+    assert "(Lovelace, 2024)" in doc_text
+    assert "References" in doc_text
+    assert "https://doi.org/10.1234/example" in doc_text
+
+    pptx_path = next(path for path in paths if path.suffix == ".pptx")
+    deck = Presentation(pptx_path)
+    slide_text = [" ".join(shape.text for shape in slide.shapes if shape.has_text_frame) for slide in deck.slides]
+    assert any("(Lovelace, 2024)" in value for value in slide_text)
+    assert any("References" in value and "https://doi.org/10.1234/example" in value for value in slide_text)
+
+    xlsx_path = next(path for path in paths if path.suffix == ".xlsx")
+    workbook = load_workbook(xlsx_path, data_only=False)
+    assert "Sources" in workbook.sheetnames
+    assert workbook["Sources"]["E2"].value == "10.1234/example"
+    assert workbook["Sources"]["F2"].value == "APA"
+
