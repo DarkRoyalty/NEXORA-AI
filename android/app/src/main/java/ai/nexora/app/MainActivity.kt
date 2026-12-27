@@ -565,14 +565,21 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                                 (if (isRussian) "ID проекта: " else "Project ID: ") + jobId,
                                 color = TextMuted, fontSize = 10.sp
                             )
-                            artifacts.forEach { artifact ->
+                            artifacts.forEachIndexed { index, artifact ->
                                 Text(
                                     "↓  ${artifact.name}",
                                     color = AccentBright,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.clickable {
-                                        runCatching { uriHandler.openUri(artifact.downloadUrl) }
+                                        scope.launch {
+                                            try {
+                                                val url = ProjectApi.getArtifactDownloadUrl(jobId, index)
+                                                uriHandler.openUri(url)
+                                            } catch (error: Exception) {
+                                                requestStatus = error.message ?: if (isRussian) "Не удалось получить файл." else "Could not retrieve the file."
+                                            }
+                                        }
                                     }.padding(vertical = 4.dp)
                                 )
                             }
