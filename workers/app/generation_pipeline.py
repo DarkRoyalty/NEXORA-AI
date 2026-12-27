@@ -1,12 +1,16 @@
 """Editable office document generation from structured AI content."""
 from __future__ import annotations
 
+import base64
+import io
 import json
 import re
 from copy import copy
 import tempfile
 import zipfile
 from pathlib import Path
+
+from PIL import Image, ImageOps
 from typing import Any
 
 from docx import Document
@@ -116,6 +120,37 @@ def _add_page_number(paragraph) -> None:
     run._r.extend([begin, instruction, separate, displayed, end])
 
 
+
+def _image_payload_bytes(data_uri: str, crop: bool = False) -> bytes:
+    if not isinstance(data_uri, str) or not data_uri.startswith("data:image/"):
+        raise ValueError("Office image payload must be an image data URI")
+    header, separator, encoded = data_uri.partition(",")
+    if not separator or header not in ("data:image/jpeg;base64", "data:image/png;base64"):
+        raise ValueError("Office image must be JPEG or PNG")
+    if len(encoded) > 520_000:
+        raise ValueError("Office image exceeds the 380 KB encoded limit")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        with Image.open(io.BytesIO(raw)) as source:
+            if source.format not in ("JPEG", "PNG") or source.width < 1 or source.height < 1 or source.width * source.height > 20_000_000:
+                raise ValueError("Office image dimensions or format are not supported")
+            source.load()
+            image = ImageOps.exif_transpose(source)
+            if crop:
+                image = ImageOps.fit(image, (1600, 900), method=Image.Resampling.LANCZOS)
+            else:
+                image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+            output = io.BytesIO()
+            if image.mode not in ("RGB", "RGBA"):
+                image = image.convert("RGB")
+            image.save(output, format="PNG" if image.mode == "RGBA" else "JPEG", quality=86, optimize=True)
+            return output.getvalue()
+    except Exception as exc:
+        if isinstance(exc, ValueError):
+            raise
+        raise ValueError("Office image data is invalid") from exc
+
+
 def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
     title = str(data.get("title") or "NEXORA AI document").strip()[:180]
     summary = str(data.get("summary") or brief).strip()
@@ -153,7 +188,20 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     "alignment": raw_style.get("alignment") if raw_style.get("alignment") in ("left", "center", "right", "justify") else "left",
                     "underline": bool(raw_style.get("underline", False)),
                 })
-            normal_sections.append({"heading": heading, "body": body_text, "bodyStyles": body_styles})
+            raw_image = item.get("image") if isinstance(item.get("image"), dict) else {}
+            image_data = raw_image.get("data") if isinstance(raw_image.get("data"), str) else ""
+            normal_sections.append({
+                "heading": heading,
+                "body": body_text,
+                "bodyStyles": body_styles,
+                "image": {
+                    "data": image_data,
+                    "alt": str(raw_image.get("alt") or heading)[:180],
+                    "width": max(1.5, min(6.0, float(raw_image.get("width", 4.5) or 4.5))),
+                    "alignment": raw_image.get("alignment") if raw_image.get("alignment") in ("left", "center", "right") else "center",
+                    "crop": bool(raw_image.get("crop", False)),
+                } if image_data else {},
+            })
     normal_slides = []
     for item in slides:
         if isinstance(item, dict):
@@ -175,6 +223,13 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     "bodyAlignment": raw_design.get("bodyAlignment") if raw_design.get("bodyAlignment") in ("left", "center", "right") else "left",
                     "layout": raw_design.get("layout") if raw_design.get("layout") in ("title_content", "title_only", "section_header", "blank") else "title_content",
                 },
+                "image": (lambda raw: {
+                    "data": raw.get("data", "") if isinstance(raw.get("data"), str) else "",
+                    "alt": str(raw.get("alt") or item.get("title") or "Slide image")[:180],
+                    "width": max(1.5, min(4.5, float(raw.get("width", 3.8) or 3.8))),
+                    "alignment": raw.get("alignment") if raw.get("alignment") in ("left", "center", "right") else "right",
+                    "crop": bool(raw.get("crop", False)),
+                })(item.get("image") if isinstance(item.get("image"), dict) else {}),
                 "table": (lambda raw: {
                     "headers": [str(cell)[:120] for cell in raw.get("headers", [])[:8]],
                     "rows": [[str(cell)[:500] for cell in row[:8]] for row in raw.get("rows", []) if isinstance(row, list)][:20],
@@ -307,6 +362,18 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     "right": WD_ALIGN_PARAGRAPH.RIGHT,
                     "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
                 }[paragraph_style["alignment"]]
+            image_spec = section["image"]
+            if image_spec.get("data"):
+                image_paragraph = doc.add_paragraph()
+                image_paragraph.alignment = {
+                    "left": WD_ALIGN_PARAGRAPH.LEFT,
+                    "center": WD_ALIGN_PARAGRAPH.CENTER,
+                    "right": WD_ALIGN_PARAGRAPH.RIGHT,
+                }[image_spec["alignment"]]
+                image_paragraph.add_run().add_picture(
+                    io.BytesIO(_image_payload_bytes(image_spec["data"], image_spec["crop"])),
+                    width=DocxInches(image_spec["width"]),
+                )
         for table_data in data["tables"]:
             doc.add_heading(table_data["name"], level=2)
             matrix = ([table_data["headers"]] if table_data["headers"] else []) + table_data["rows"]
@@ -391,6 +458,19 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                             run.font.bold = design["bodyBold"]
                             run.font.italic = design["bodyItalic"]
                             run.font.color.rgb = _rgb(design["textColor"])
+            image_spec = item["image"]
+            if image_spec.get("data"):
+                image_width = image_spec["width"]
+                if image_spec["alignment"] == "left":
+                    image_left = Inches(0.8)
+                elif image_spec["alignment"] == "center":
+                    image_left = Inches(max(0.5, (13.333 - image_width) / 2))
+                else:
+                    image_left = Inches(max(8.7, 12.5 - image_width))
+                slide.shapes.add_picture(
+                    io.BytesIO(_image_payload_bytes(image_spec["data"], image_spec["crop"])),
+                    image_left, Inches(2.0), width=Inches(image_width),
+                )
             slide_table = item["table"]
             if slide_table["headers"]:
                 table_rows = [slide_table["headers"]] + slide_table["rows"]
