@@ -16,7 +16,7 @@ def test_generates_editable_office_files(tmp_path: Path):
         "title": "Quarterly plan",
         "summary": "A concise plan for the next quarter.",
         "sections": [{"heading": "Goals", "body": ["Improve onboarding.", "Measure retention."]}],
-        "slides": [{"title": "Priority", "bullets": ["Onboarding", "Retention"], "notes": "Speaker note", "design": {"layout": "title_content"}}, {"title": "Revenue", "bullets": [], "design": {"layout": "title_only"}, "charts": [{"type": "bar", "title": "Quarterly revenue", "categories": ["Q1", "Q2", "Q3"], "series": [{"name": "Revenue", "values": [10, 15, 21]}]}]}],
+        "slides": [{"title": "Priority", "bullets": ["Onboarding", "Retention"], "notes": "Speaker note", "design": {"layout": "title_content"}}, {"title": "Revenue", "bullets": [], "design": {"layout": "title_only"}, "charts": [{"type": "bar", "title": "Quarterly revenue", "categories": ["Q1", "Q2", "Q3"], "series": [{"name": "Revenue", "values": [10, 15, 21]}]}], "elements": [{"type": "text", "text": "Editable callout", "x": 2.0, "y": 1.0, "width": 3.0, "height": 0.8, "fontSize": 24, "bold": True}, {"type": "rectangle", "x": 6.0, "y": 1.0, "width": 1.0, "height": 0.6, "fill": "FF0000"}]}],
         "sheets": [{"name": "Metrics", "rows": [["Metric", "Target"], ["Activation", "80%"]]}],
     }
     paths = generate_artifacts(
@@ -35,6 +35,12 @@ def test_generates_editable_office_files(tmp_path: Path):
     assert editable_chart.series[0].name == "Revenue"
     assert list(editable_chart.series[0].values) == [10.0, 15.0, 21.0]
     assert [str(category.label) for category in editable_chart.plots[0].categories] == ["Q1", "Q2", "Q3"]
+    freeform = deck.slides[2]
+    freeform_text = [shape for shape in freeform.shapes if shape.has_text_frame and shape.text == "Editable callout"]
+    assert len(freeform_text) == 1
+    assert round(freeform_text[0].left.inches, 1) == 2.0
+    assert round(freeform_text[0].width.inches, 1) == 3.0
+    assert any(shape.shape_type == 1 for shape in freeform.shapes)
     workbook = load_workbook(tmp_path / "Quarterly-plan.xlsx")
     assert workbook["Metrics"]["A2"].value == "Activation"
     assert (tmp_path / "Quarterly-plan.pdf").stat().st_size > 500
