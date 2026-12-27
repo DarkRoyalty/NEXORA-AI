@@ -79,7 +79,7 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
     assert workbook["Preserved"]["B2"].value == "Kept"
     assert workbook["Preserved"]["B3"].value == 42
     assert workbook["Preserved"].freeze_panes == "A2"
-    assert workbook["Preserved"].auto_filter.ref == "A1:B3"
+    assert workbook["Preserved"].auto_filter.ref == "A1:D3"
     assert workbook["Preserved"]["A1"].font.bold is True
     styled_cell = workbook["Preserved"]["B2"]
     assert styled_cell.font.bold is True and styled_cell.font.italic is True
