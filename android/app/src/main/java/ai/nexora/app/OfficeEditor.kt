@@ -1,5 +1,8 @@
 package ai.nexora.app
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +45,106 @@ private val EditorPanel = Color(0xFF241D30)
 private val EditorText = Color(0xFFF7F2FF)
 private val EditorMuted = Color(0xFFB4A9C1)
 private val EditorAccent = Color(0xFFD1B5FF)
+
+
+private data class WorkbookPreviewSeries(val name: String, val values: List<Float>)
+
+@Composable
+private fun WorkbookChartPreview(chart: JSONObject, rows: JSONArray, isRussian: Boolean) {
+    fun columnIndex(value: String): Int {
+        var result = 0
+        value.uppercase().forEach { result = result * 26 + (it - 'A' + 1) }
+        return result - 1
+    }
+    val categoryColumn = columnIndex(chart.optString("categoryColumn", "A"))
+    val valueColumns = chart.optJSONArray("valueColumns") ?: JSONArray().put("B")
+    val headerRow = chart.optInt("headerRow", 1)
+    val firstRow = chart.optInt("firstDataRow", 2)
+    val lastRow = chart.optInt("lastDataRow", maxOf(firstRow, rows.length()))
+    val categories = mutableListOf<String>()
+    val series = (0 until valueColumns.length()).mapNotNull { seriesIndex ->
+        val columnName = valueColumns.optString(seriesIndex)
+        val column = columnIndex(columnName)
+        val values = mutableListOf<Float>()
+        var valid = true
+        for (rowNumber in firstRow..lastRow) {
+            val row = rows.optJSONArray(rowNumber - 1)
+            val number = row?.optString(column)?.trim()?.toFloatOrNull()
+            if (number == null || !number.isFinite()) valid = false
+            values.add(number ?: 0f)
+        }
+        val name = rows.optJSONArray(headerRow - 1)?.optString(column)?.takeIf { it.isNotBlank() } ?: columnName
+        if (valid && values.isNotEmpty()) WorkbookPreviewSeries(name, values) else null
+    }
+    for (rowNumber in firstRow..lastRow) {
+        val category = rows.optJSONArray(rowNumber - 1)?.optString(categoryColumn).orEmpty()
+        categories.add(category.ifBlank { rowNumber.toString() })
+    }
+    val type = chart.optString("type", "bar")
+    val palette = listOf(Color(0xFFB88CFF), Color(0xFFFF78C8), Color(0xFF70D6C2), Color(0xFFFFC56D), Color(0xFF82A9FF), Color(0xFFE99CFF))
+    Text(if (isRussian) "Предпросмотр диаграммы" else "Chart preview", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+    Text(chart.optString("title", "Chart"), color = EditorText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    if (series.isEmpty() || categories.isEmpty()) {
+        Text(if (isRussian) "Нет числовых данных для выбранного диапазона. Проверьте столбцы и строки." else "No numeric data in this range. Check the selected columns and rows.", color = Color(0xFFFFB4AB), fontSize = 9.sp)
+        return
+    }
+    Canvas(Modifier.fillMaxWidth().height(156.dp)) {
+        val left = 14f
+        val top = 10f
+        val chartWidth = (size.width - 28f).coerceAtLeast(1f)
+        val chartHeight = (size.height - 24f).coerceAtLeast(1f)
+        val baseline = top + chartHeight
+        drawLine(EditorMuted.copy(alpha = 0.55f), Offset(left, top), Offset(left, baseline), 1.2f)
+        drawLine(EditorMuted.copy(alpha = 0.55f), Offset(left, baseline), Offset(left + chartWidth, baseline), 1.2f)
+        if (type == "pie") {
+            val values = series.first().values.map { it.coerceAtLeast(0f) }
+            val total = values.sum()
+            if (total > 0f) {
+                val diameter = minOf(chartWidth, chartHeight)
+                var angle = -90f
+                values.forEachIndexed { index, value ->
+                    val sweep = value / total * 360f
+                    drawArc(palette[index % palette.size], angle, sweep, true,
+                        topLeft = Offset(left + (chartWidth - diameter) / 2f, top + (chartHeight - diameter) / 2f),
+                        size = Size(diameter, diameter))
+                    angle += sweep
+                }
+            }
+        } else {
+            val maxValue = (series.flatMap { it.values }.maxOrNull() ?: 1f).coerceAtLeast(1f)
+            if (type == "line") {
+                series.forEachIndexed { seriesIndex, item ->
+                    val points = item.values.mapIndexed { index, value ->
+                        Offset(left + chartWidth * (index.toFloat() / maxOf(1, categories.size - 1)), baseline - chartHeight * (value.coerceAtLeast(0f) / maxValue))
+                    }
+                    points.zipWithNext().forEach { (a, b) -> drawLine(palette[seriesIndex % palette.size], a, b, 3f) }
+                    points.forEach { drawCircle(palette[seriesIndex % palette.size], 4f, it) }
+                }
+            } else {
+                val groupWidth = chartWidth / categories.size.coerceAtLeast(1)
+                val totalBars = series.size.coerceAtLeast(1)
+                val barWidth = (groupWidth * 0.72f / totalBars).coerceAtLeast(2f)
+                series.forEachIndexed { seriesIndex, item ->
+                    item.values.forEachIndexed { index, value ->
+                        val barHeight = chartHeight * (value.coerceAtLeast(0f) / maxValue)
+                        val x = left + groupWidth * index + groupWidth * 0.14f + barWidth * seriesIndex
+                        drawRect(palette[seriesIndex % palette.size], Offset(x, baseline - barHeight), Size(barWidth * 0.88f, barHeight))
+                    }
+                }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        series.forEachIndexed { index, entry ->
+            Text("● " + entry.name, color = palette[index % palette.size], fontSize = 9.sp, maxLines = 1)
+        }
+    }
+    Text(categories.joinToString("   ·   "), color = EditorMuted, fontSize = 8.sp, maxLines = 2)
+    if (type == "pie" && series.size > 1) {
+        Text(if (isRussian) "Круговая диаграмма использует только первый ряд значений." else "Pie preview uses only the first value series.", color = EditorMuted, fontSize = 8.sp)
+    }
+}
+
 
 @Composable
 fun OfficeEditorDialog(
@@ -216,6 +319,24 @@ fun OfficeEditorDialog(
         values.forEach { rebuilt.put(it) }
         replaceArray(key, rebuilt)
     }
+
+    fun updateSheetCell(sheetIndex: Int, rowIndex: Int, columnIndex: Int, value: String) {
+        updateObjectArray("sheets", sheetIndex) { sheet ->
+            val oldRows = sheet.optJSONArray("rows") ?: JSONArray()
+            val updatedRows = JSONArray()
+            for (r in 0 until maxOf(oldRows.length(), rowIndex + 1)) {
+                val oldRow = oldRows.optJSONArray(r) ?: JSONArray()
+                val updatedRow = JSONArray()
+                for (c in 0 until maxOf(oldRow.length(), columnIndex + 1)) {
+                    val oldValue = oldRow.opt(c)
+                    updatedRow.put(if (r == rowIndex && c == columnIndex) value else if (oldValue == null || oldValue == JSONObject.NULL) "" else oldValue)
+                }
+                updatedRows.put(updatedRow)
+            }
+            sheet.put("rows", updatedRows)
+        }
+    }
+
     fun text(key: String, value: String) = mutate { it.put(key, value) }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -435,7 +556,6 @@ fun OfficeEditorDialog(
                                     var selectedCell by remember(index) { mutableStateOf("A1") }
                                     val selectedColumn = selectedCell.takeWhile { it.isLetter() }.fold(0) { acc, ch -> acc * 26 + (ch.uppercaseChar() - 'A' + 1) } - 1
                                     val selectedRow = selectedCell.dropWhile { it.isLetter() }.toIntOrNull()?.minus(1) ?: 0
-                                    val selectedValue = rows.optJSONArray(selectedRow)?.optString(selectedColumn).orEmpty()
                                     Text(if (isRussian) "Таблица — нажмите ячейку, чтобы изменить её" else "Spreadsheet — tap a cell to edit it", color = EditorAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                         (0 until 8).forEach { col ->
@@ -457,8 +577,28 @@ fun OfficeEditorDialog(
                                                     shape = RoundedCornerShape(6.dp),
                                                     modifier = Modifier.width(72.dp).height(38.dp).clickable { selectedCell = address }
                                                 ) {
-                                                    Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                                        Text(value.ifBlank { " " }, color = EditorText, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    if (selected) {
+                                                        OutlinedTextField(
+                                                            value = value,
+                                                            onValueChange = { updateSheetCell(index, rowIndex, col, it) },
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            singleLine = true,
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                                                focusedTextColor = Color(0xFF21152F),
+                                                                unfocusedTextColor = Color(0xFF21152F),
+                                                                focusedContainerColor = EditorAccent,
+                                                                unfocusedContainerColor = EditorAccent.copy(alpha = 0.9f),
+                                                                focusedBorderColor = EditorAccent,
+                                                                unfocusedBorderColor = EditorAccent
+                                                            ),
+                                                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.sp),
+                                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 5.dp, vertical = 2.dp)
+                                                        )
+                                                    } else {
+                                                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                                            Text(value.ifBlank { " " }, color = EditorText, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -485,18 +625,6 @@ fun OfficeEditorDialog(
                                         }
                                     }
                                     Text(if (isRussian) "Выбрана ячейка $selectedCell" else "Selected cell $selectedCell", color = EditorMuted, fontSize = 9.sp)
-                                    EditorField(if (isRussian) "Значение ячейки" else "Cell value", selectedValue, { value ->
-                                        val updated = JSONArray()
-                                        for (r in 0 until maxOf(rows.length(), selectedRow + 1)) {
-                                            val oldRow = rows.optJSONArray(r) ?: JSONArray()
-                                            val newRow = JSONArray()
-                                            for (col in 0 until maxOf(oldRow.length(), selectedColumn + 1)) {
-                                                newRow.put(if (r == selectedRow && col == selectedColumn) value else oldRow.opt(col).let { if (it == null || it == JSONObject.NULL) "" else it })
-                                            }
-                                            updated.put(newRow)
-                                        }
-                                        updateObjectArray("sheets", index) { it.put("rows", updated) }
-                                    }, height = 76)
                                     Text(if (isRussian) "Формулы, начинающиеся с =, сохраняются; пересчёт выполняет Excel. Для больших диапазонов можно вставить данные через TSV ниже." else "Formulas beginning with = are preserved; Excel recalculates them. For larger ranges, paste TSV below.", color = EditorMuted, fontSize = 9.sp)
                                     var tsvExpanded by remember(index) { mutableStateOf(false) }
                                     EditorAction(if (tsvExpanded) (if (isRussian) "Скрыть TSV" else "Hide TSV") else (if (isRussian) "Импорт / вставка TSV" else "Import / paste TSV")) { tsvExpanded = !tsvExpanded }
@@ -570,6 +698,7 @@ fun OfficeEditorDialog(
                                                 EditorField(if (isRussian) "Первая строка данных" else "First data row", chart.optInt("firstDataRow", 2).toString(), { value -> value.toIntOrNull()?.let { updateSheetChart(index, chartIndex) { chart -> chart.put("firstDataRow", it) } } }, height = 52)
                                                 EditorField(if (isRussian) "Последняя строка" else "Last data row", chart.optInt("lastDataRow", maxOf(2, rows.length())).toString(), { value -> value.toIntOrNull()?.let { updateSheetChart(index, chartIndex) { chart -> chart.put("lastDataRow", it) } } }, height = 52)
                                             }
+                                            WorkbookChartPreview(chart, rows, isRussian)
                                         }
                                     }
                                     EditorAction(if (isRussian) "+ Добавить диаграмму" else "+ Add chart") { addSheetChart(index) }
