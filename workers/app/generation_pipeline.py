@@ -426,6 +426,17 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                 run["text"] = _replace_inline_citations(run["text"], normal_sources, citation_style)
     for slide in normal_slides:
         slide["bullets"] = [_replace_inline_citations(bullet, normal_sources, citation_style) for bullet in slide["bullets"]]
+    for sheet in normal_sheets:
+        sheet["rows"] = [
+            [_replace_inline_citations(str(cell), normal_sources, citation_style) for cell in row]
+            for row in sheet["rows"]
+        ]
+    for table in normal_tables:
+        table["headers"] = [_replace_inline_citations(str(cell), normal_sources, citation_style) for cell in table["headers"]]
+        table["rows"] = [
+            [_replace_inline_citations(str(cell), normal_sources, citation_style) for cell in row]
+            for row in table["rows"]
+        ]
     normal_sections = [section for section in normal_sections if section["heading"].strip().lower() not in ("verified references", "references", "проверенные источники", "источники")]
     normal_slides = [slide for slide in normal_slides if not slide["title"].strip().lower().startswith(("references", "источники"))]
     normal_sheets = [sheet for sheet in normal_sheets if sheet["name"].strip().lower() != "sources"]
