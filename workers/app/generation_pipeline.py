@@ -46,6 +46,27 @@ def _rgb(value: str) -> RGBColor:
 
 
 
+
+def _set_pptx_cell_borders(cell, color: str) -> None:
+    from pptx.oxml.xmlchemy import OxmlElement
+    from pptx.oxml.ns import qn
+    tc_pr = cell._tc.get_or_add_tcPr()
+    for edge in ("lnL", "lnR", "lnT", "lnB"):
+        line = tc_pr.find(qn("a:" + edge))
+        if line is None:
+            line = OxmlElement("a:" + edge)
+            tc_pr.append(line)
+        line.set("w", "9525")
+        solid_fill = line.find(qn("a:solidFill"))
+        if solid_fill is None:
+            solid_fill = OxmlElement("a:solidFill")
+            line.append(solid_fill)
+        srgb = solid_fill.find(qn("a:srgbClr"))
+        if srgb is None:
+            srgb = OxmlElement("a:srgbClr")
+            solid_fill.append(srgb)
+        srgb.set("val", color)
+
 def _set_docx_cell_shading(cell, fill: str) -> None:
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
@@ -373,8 +394,8 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
             slide_table = item["table"]
             if slide_table["headers"] and slide_table["rows"]:
                 table_rows = [slide_table["headers"]] + slide_table["rows"]
-                table_top = Inches(5.15) if item["charts"] else Inches(2.0)
-                table_height = Inches(1.75) if item["charts"] else Inches(4.5)
+                table_top = Inches(4.85) if item["charts"] else Inches(2.0)
+                table_height = Inches(2.0) if item["charts"] else Inches(4.5)
                 table_shape = slide.shapes.add_table(
                     len(table_rows), len(slide_table["headers"]),
                     Inches(0.8), table_top, Inches(8.4), table_height
@@ -396,6 +417,7 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                                 run.font.size = Pt(11)
                                 run.font.bold = row_index == 0
                                 run.font.color.rgb = _rgb(slide_table["headerTextColor"] if row_index == 0 else design["textColor"])
+                        _set_pptx_cell_borders(cell, slide_table["borderColor"])
                 for row in ppt_table.rows:
                     for cell in row.cells:
                         cell.margin_left = Inches(0.08)
@@ -412,7 +434,8 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                 left = Inches(1.0)
                 top = Inches(1.65 + chart_index * 0.25)
                 width = Inches(8.0)
-                height = Inches(4.8)
+                has_slide_table = bool(item["table"]["headers"] and item["table"]["rows"])
+                height = Inches(3.0 if has_slide_table else 4.8)
                 shape = slide.shapes.add_chart(
                     chart_types[chart["type"]], left, top, width, height, chart_data
                 )
