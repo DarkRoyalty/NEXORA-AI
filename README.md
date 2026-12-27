@@ -43,7 +43,7 @@ The Android debug build targets the Android emulator host at `http://10.0.2.2:80
 - `POST /v1/projects` — requires a bearer token, validates a project brief, stores its owner ID and enqueues it.
 - `GET /v1/projects` — requires a bearer token and returns the latest 50 projects owned by that account, newest first.
 - `GET /v1/projects/{id}` — returns one immutable project version, including its brief, preview and generation timeline.
-- `POST /v1/projects/{id}/versions` — creates a new immutable version from an updated brief.
+- `POST /v1/projects/{id}/versions` — creates a new immutable version from an updated brief or structured user-edited content (`editedContent`).
 - `GET /v1/projects/{id}/versions` — lists the project's version history.
 - `POST /v1/projects/{id}/versions/{versionId}/activate` — restores a completed version as the active project version.
 - `GET /v1/projects/{id}/artifacts/{index}/download-url` — checks the bearer session and project owner, then asks the internal worker to mint a five-minute signed S3 URL.
@@ -70,7 +70,7 @@ Project creation example:
 4. Files are uploaded to MinIO/S3-compatible storage.
 5. The worker stores a bounded text preview and appends status events to the generation timeline. The job is marked `completed`; artifact metadata stores object keys only. After an owner-authorized request, the worker creates a signed URL valid for five minutes.
 
-The Android project detail screen shows a bounded text preview, generation-state history, immutable version history, side-by-side summary comparison, new-version creation and restoration of completed versions. Each generation is stored as a separate version; the active version pointer advances only when a generation completes successfully, and late completion of an older job cannot replace a newer completed version. The generator creates office file structures from AI output; it does not yet include in-app office/PDF rendering, advanced layout editing, charts/diagrams, source verification or web research retrieval. Research output must not invent sources, DOI identifiers or citations. Those capabilities require separate verified retrieval and validation stages.
+The Android project detail screen shows a bounded text preview, generation-state history, immutable version history, side-by-side summary comparison, new-version creation and restoration of completed versions. For completed generations with stored structured source content, the in-app editor allows changes to title, summary and report text; saving creates a separate version and rebuilds the requested files without requiring an AI provider. Existing slide and spreadsheet structures are retained during text edits. Each generation is stored as a separate version; the active version pointer advances only when a generation completes successfully, and late completion of an older job cannot replace a newer completed version. The generator creates office file structures from AI output; it does not yet include in-app office/PDF rendering, rich page-layout editing, direct slide or spreadsheet cell editing, charts/diagrams, source verification or web research retrieval. Research output must not invent sources, DOI identifiers or citations. Those capabilities require separate verified retrieval and validation stages.
 
 ## Current limitations and security
 
