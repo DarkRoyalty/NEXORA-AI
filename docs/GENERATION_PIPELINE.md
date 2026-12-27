@@ -15,3 +15,15 @@
 13. Notify the client.
 
 Failures must produce actionable stage errors and release/refund unused reserved credits according to billing policy.
+
+
+## AI gateway configuration
+
+The worker contains an OpenAI-compatible server-side gateway adapter. It is disabled by default and reports `not_configured` until all operator-provided settings are present:
+
+- `AI_PROVIDER=openai_compatible`
+- `AI_BASE_URL=https://your-provider.example/v1`
+- `AI_MODEL=your-model-id`
+- `AI_API_KEY` supplied only through the worker's secret environment
+
+The gateway requests JSON-object output and rejects malformed provider responses. It does not silently substitute mock content. The adapter is an integration boundary only: the current queue worker still does not invoke it or render deliverables. Provider selection, credentials, usage limits, generation schemas, artifact persistence and download authorization must be completed and tested before enabling production generation.
