@@ -94,3 +94,17 @@ def test_preview_is_bounded_and_contains_document_sections():
     assert preview["sections"][0]["heading"] == "Introduction"
     assert preview["sections"][0]["body"][0] == "First paragraph"
     assert preview["slides"][0]["bullets"] == ["One", "Two"]
+
+
+
+def test_newer_completed_version_wins_current_pointer(monkeypatch):
+    calls = []
+
+    def fake_eval(script, numkeys, *args):
+        calls.append((numkeys, args))
+        return 1
+
+    monkeypatch.setattr(worker_main.redis_client, "eval", fake_eval)
+    assert worker_main._mark_current_version("root-123", "version-3", 3) is True
+    assert calls[0][0] == 1
+    assert calls[0][1] == ("nexora:project:root-123", "3", "version-3")
