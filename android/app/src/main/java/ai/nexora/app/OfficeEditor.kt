@@ -1,6 +1,7 @@
 package ai.nexora.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -398,6 +399,11 @@ fun OfficeEditorDialog(
                                             val paragraphBold = paragraphStyle.optBoolean("bold", false)
                                             val paragraphItalic = paragraphStyle.optBoolean("italic", false)
                                             val paragraphSize = paragraphStyle.optInt("fontSize", 11).coerceIn(9, 24)
+                                            val paragraphAlignment = paragraphStyle.optString("alignment", "left")
+                                            val alignments = listOf("left", "center", "right", "justify")
+                                            val alignmentLabels = if (isRussian) listOf("Слева", "По центру", "Справа", "По ширине") else listOf("Left", "Center", "Right", "Justify")
+                                            val alignmentIndex = alignments.indexOf(paragraphAlignment).coerceAtLeast(0)
+                                            val paragraphUnderline = paragraphStyle.optBoolean("underline", false)
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 Text(
                                                     (paragraphIndex + 1).toString() + ". " + body.optString(paragraphIndex),
@@ -409,9 +415,20 @@ fun OfficeEditorDialog(
                                                 )
                                                 EditorAction(if (paragraphBold) "B" else "b") { updateParagraphStyle(index, paragraphIndex, "bold", !paragraphBold) }
                                                 EditorAction(if (paragraphItalic) "I" else "i") { updateParagraphStyle(index, paragraphIndex, "italic", !paragraphItalic) }
+                                                EditorAction(if (paragraphUnderline) "U̲" else "U") { updateParagraphStyle(index, paragraphIndex, "underline", !paragraphUnderline) }
                                                 EditorAction("−") { updateParagraphStyle(index, paragraphIndex, "fontSize", (paragraphSize - 1).coerceAtLeast(9)) }
                                                 Text("$paragraphSize", color = EditorMuted, fontSize = 9.sp)
                                                 EditorAction("+") { updateParagraphStyle(index, paragraphIndex, "fontSize", (paragraphSize + 1).coerceAtMost(24)) }
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                EditorAction(alignmentLabels[alignmentIndex]) {
+                                                    updateParagraphStyle(index, paragraphIndex, "alignment", alignments[(alignmentIndex + 1) % alignments.size])
+                                                }
+                                                Box(Modifier.weight(1f)) {
+                                                    EditorField(if (isRussian) "Цвет текста HEX" else "Text color HEX", paragraphStyle.optString("textColor", "24202A"), { value ->
+                                                        updateParagraphStyle(index, paragraphIndex, "textColor", value.trim().removePrefix("#").uppercase().take(6))
+                                                    }, height = 48)
+                                                }
                                             }
                                         }
                                     }
@@ -461,6 +478,38 @@ fun OfficeEditorDialog(
                                         EditorAction("−") { updateSlideDesign(index, "bodySize", (bodySize - 1).coerceAtLeast(12)) }
                                         Text("$bodySize pt", color = EditorText, fontSize = 9.sp)
                                         EditorAction("+") { updateSlideDesign(index, "bodySize", (bodySize + 1).coerceAtMost(32)) }
+                                    }
+                                    val titleItalic = design.optBoolean("titleItalic", false)
+                                    val bodyBold = design.optBoolean("bodyBold", false)
+                                    val bodyItalic = design.optBoolean("bodyItalic", false)
+                                    val titleAlignment = design.optString("titleAlignment", "left")
+                                    val bodyAlignment = design.optString("bodyAlignment", "left")
+                                    val alignments = listOf("left", "center", "right")
+                                    val alignLabels = if (isRussian) listOf("Слева", "По центру", "Справа") else listOf("Left", "Center", "Right")
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        EditorAction(if (titleItalic) "Заголовок: I" else "Заголовок: обычный") { updateSlideDesign(index, "titleItalic", !titleItalic) }
+                                        EditorAction(if (bodyBold) "Текст: B" else "Текст: b") { updateSlideDesign(index, "bodyBold", !bodyBold) }
+                                        EditorAction(if (bodyItalic) "Текст: I" else "Текст: i") { updateSlideDesign(index, "bodyItalic", !bodyItalic) }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        val titleAlignIndex = alignments.indexOf(titleAlignment).coerceAtLeast(0)
+                                        val bodyAlignIndex = alignments.indexOf(bodyAlignment).coerceAtLeast(0)
+                                        EditorAction((if (isRussian) "Заголовок · " else "Title · ") + alignLabels[titleAlignIndex]) {
+                                            updateSlideDesign(index, "titleAlignment", alignments[(titleAlignIndex + 1) % alignments.size])
+                                        }
+                                        EditorAction((if (isRussian) "Текст · " else "Body · ") + alignLabels[bodyAlignIndex]) {
+                                            updateSlideDesign(index, "bodyAlignment", alignments[(bodyAlignIndex + 1) % alignments.size])
+                                        }
+                                    }
+                                    val previewBackground = runCatching { Color(android.graphics.Color.parseColor("#" + design.optString("background", "F4F0FF"))) }.getOrElse { Color(0xFFF4F0FF) }
+                                    val previewTitleColor = runCatching { Color(android.graphics.Color.parseColor("#" + design.optString("titleColor", "4A2870"))) }.getOrElse { Color(0xFF4A2870) }
+                                    val previewTextColor = runCatching { Color(android.graphics.Color.parseColor("#" + design.optString("textColor", "24202A"))) }.getOrElse { Color(0xFF24202A) }
+                                    Column(Modifier.fillMaxWidth().padding(4.dp).background(previewBackground, RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        Text(if (isRussian) "Предпросмотр слайда" else "Slide preview", color = previewTitleColor, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(slide.optString("title"), color = previewTitleColor, fontSize = (titleSize / 2).coerceIn(10, 22).sp, fontWeight = FontWeight.Bold, fontStyle = if (titleItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal, textAlign = when (titleAlignment) { "center" -> androidx.compose.ui.text.style.TextAlign.Center; "right" -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Start }, modifier = Modifier.fillMaxWidth())
+                                        bullets.take(3).forEach { bullet ->
+                                            Text("• $bullet", color = previewTextColor, fontSize = (bodySize / 2).coerceIn(8, 16).sp, fontWeight = if (bodyBold) FontWeight.Bold else FontWeight.Normal, fontStyle = if (bodyItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal, textAlign = when (bodyAlignment) { "center" -> androidx.compose.ui.text.style.TextAlign.Center; "right" -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Start }, modifier = Modifier.fillMaxWidth())
+                                        }
                                     }
                                     val charts = slide.optJSONArray("charts") ?: JSONArray()
                                     Text(if (isRussian) "Диаграммы" else "Charts", color = EditorAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
