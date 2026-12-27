@@ -41,9 +41,10 @@ The Android debug build targets the Android emulator host at `http://10.0.2.2:80
 - `POST /v1/auth/login` — verifies credentials and creates a new bearer session.
 - `POST /v1/auth/logout` — revokes the bearer session.
 - `POST /v1/projects` — requires a bearer token, validates a project brief, stores its owner ID and enqueues it.
+- `GET /v1/projects` — requires a bearer token and returns the latest 50 projects owned by that account, newest first.
 - `GET /v1/projects/{id}` — requires a bearer token and returns a project only to its owner, including artifact metadata and signed download URLs.
 
-Initial abuse controls: Redis-backed per-client limits of 5 registrations/minute, 10 login attempts/minute, 10 project-creation requests/minute and 120 status reads/minute. Account passwords are BCrypt-hashed; session tokens are random opaque values and only their SHA-256 hashes are stored in PostgreSQL. Sessions expire after 30 days and can be revoked by logout. Project status reads enforce owner matching and return 404 for another user's project. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys.
+Initial abuse controls: Redis-backed per-client limits of 5 registrations/minute, 10 login attempts/minute, 10 project-creation requests/minute and 120 project list/status reads per minute. Account passwords are BCrypt-hashed; session tokens are random opaque values and only their SHA-256 hashes are stored in PostgreSQL. Sessions expire after 30 days and can be revoked by logout. Project list membership is indexed per account in Redis; list results are re-checked against the stored owner ID. Project status reads enforce owner matching and return 404 for another user's project. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys.
 
 Registration and login accept JSON with `email` and `password`. Passwords must contain at least 12 characters and no more than 72 UTF-8 bytes (BCrypt limit). The returned `accessToken` must be sent as `Authorization: Bearer <token>` for project endpoints. The token is a secret and must be stored only in secure client storage.
 
