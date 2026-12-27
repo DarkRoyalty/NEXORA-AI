@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 from datetime import datetime, timezone
 import hmac
 import tempfile
@@ -135,6 +136,15 @@ def _validate_edited_content(content: object) -> dict:
         for bullet in bullets:
             require_text(bullet, f"slides[{index}].bullets", 2000)
         require_text(slide.get("notes", ""), f"slides[{index}].notes", 12000)
+        design = slide.get("design", {})
+        if not isinstance(design, dict):
+            raise ValueError("Edited slide design is invalid")
+        for color_key in ("background", "titleColor", "textColor"):
+            if color_key in design and (not isinstance(design[color_key], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", design[color_key])):
+                raise ValueError(f"Edited slide {color_key} is invalid")
+        for size_key, minimum, maximum in (("titleSize", 18, 48), ("bodySize", 12, 32)):
+            if size_key in design and (isinstance(design[size_key], bool) or not isinstance(design[size_key], int) or not minimum <= design[size_key] <= maximum):
+                raise ValueError(f"Edited slide {size_key} is invalid")
 
     for index, table in enumerate(content.get("tables", [])):
         if not isinstance(table, dict):
@@ -163,6 +173,32 @@ def _validate_edited_content(content: object) -> dict:
                 raise ValueError("Edited workbook row is invalid")
             for cell in row:
                 require_text(cell, f"sheets[{index}].cells", 4000)
+        cell_styles = sheet.get("cellStyles", [])
+        if not isinstance(cell_styles, list) or len(cell_styles) > 500:
+            raise ValueError("Edited workbook cell styles are invalid")
+        for cell_style in cell_styles:
+            if not isinstance(cell_style, dict):
+                raise ValueError("Edited workbook cell style is invalid")
+            cell_ref = cell_style.get("cell", "")
+            match = re.fullmatch(r"([A-Z]{1,2})([1-9][0-9]{0,2})", cell_ref) if isinstance(cell_ref, str) else None
+            if not match:
+                raise ValueError("Edited workbook cell reference is invalid")
+            column_number = 0
+            for character in match.group(1):
+                column_number = column_number * 26 + ord(character) - 64
+            if column_number > 60 or int(match.group(2)) > 500:
+                raise ValueError("Edited workbook cell reference is outside supported grid")
+            if "bold" in cell_style and not isinstance(cell_style["bold"], bool):
+                raise ValueError("Edited workbook cell bold style is invalid")
+            if "italic" in cell_style and not isinstance(cell_style["italic"], bool):
+                raise ValueError("Edited workbook cell italic style is invalid")
+            if "fontSize" in cell_style and (isinstance(cell_style["fontSize"], bool) or not isinstance(cell_style["fontSize"], int) or not 8 <= cell_style["fontSize"] <= 36):
+                raise ValueError("Edited workbook cell font size is invalid")
+            if "numberFormat" in cell_style:
+                require_text(cell_style["numberFormat"], f"sheets[{index}].numberFormat", 64)
+            for color_key in ("fillColor", "fontColor"):
+                if color_key in cell_style and (not isinstance(cell_style[color_key], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", cell_style[color_key])):
+                    raise ValueError(f"Edited workbook {color_key} is invalid")
 
     style = content.get("style", {})
     if not isinstance(style, dict):
