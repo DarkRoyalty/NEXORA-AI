@@ -242,7 +242,7 @@ def test_office_editor_rejects_invalid_slide_theme_color():
 
 def test_office_editor_rejects_invalid_cell_data_type_and_alignment():
     for style, message in (
-        ({"cell": "A1", "dataType": "binary"}, "dataType"),
+        ({"cell": "A1", "dataType": "binary"}, "data type"),
         ({"cell": "A1", "alignment": "diagonal"}, "alignment"),
     ):
         payload = {
