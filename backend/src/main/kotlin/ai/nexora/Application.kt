@@ -1,5 +1,6 @@
 package ai.nexora
 
+import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
@@ -11,7 +12,10 @@ fun main() {
     embeddedServer(Netty, port = port) {
         routing {
             get("/health") {
-                call.respond(mapOf("status" to "ok", "service" to "nexora-api"))
+                call.respondText(
+                    """{"status":"ok","service":"nexora-api"}""",
+                    ContentType.Application.Json
+                )
             }
         }
     }.start(wait = true)
