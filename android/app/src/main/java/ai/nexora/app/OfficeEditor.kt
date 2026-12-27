@@ -338,6 +338,60 @@ fun OfficeEditorDialog(
         array.put(value)
         replaceArray(key, array)
     }
+    fun updateParagraphRun(sectionIndex: Int, paragraphIndex: Int, runIndex: Int, styleKey: String, value: Any?) {
+        mutate { root ->
+            val sectionArray = root.optJSONArray("sections") ?: JSONArray()
+            val section = sectionArray.optJSONObject(sectionIndex) ?: JSONObject()
+            val paragraphs = section.optJSONArray("body") ?: JSONArray()
+            val paragraphText = paragraphs.optString(paragraphIndex)
+            val runsByParagraph = section.optJSONArray("bodyRuns") ?: JSONArray()
+            while (runsByParagraph.length() <= paragraphIndex) {
+                val initial = JSONArray().put(JSONObject().put("text", if (runsByParagraph.length() == paragraphIndex) paragraphText else ""))
+                runsByParagraph.put(initial)
+            }
+            val runs = runsByParagraph.optJSONArray(paragraphIndex) ?: JSONArray()
+            while (runs.length() <= runIndex) runs.put(JSONObject().put("text", ""))
+            val run = runs.optJSONObject(runIndex) ?: JSONObject()
+            if (value == null) run.remove(styleKey) else run.put(styleKey, value)
+            runs.put(runIndex, run)
+            runsByParagraph.put(paragraphIndex, runs)
+            section.put("bodyRuns", runsByParagraph)
+            sectionArray.put(sectionIndex, section)
+            root.put("sections", sectionArray)
+        }
+    }
+    fun addParagraphRun(sectionIndex: Int, paragraphIndex: Int) {
+        mutate { root ->
+            val sectionArray = root.optJSONArray("sections") ?: JSONArray()
+            val section = sectionArray.optJSONObject(sectionIndex) ?: JSONObject()
+            val paragraphs = section.optJSONArray("body") ?: JSONArray()
+            val runsByParagraph = section.optJSONArray("bodyRuns") ?: JSONArray()
+            while (runsByParagraph.length() <= paragraphIndex) {
+                runsByParagraph.put(JSONArray().put(JSONObject().put("text", paragraphs.optString(runsByParagraph.length()))))
+            }
+            val runs = runsByParagraph.optJSONArray(paragraphIndex) ?: JSONArray()
+            runs.put(JSONObject().put("text", ""))
+            runsByParagraph.put(paragraphIndex, runs)
+            section.put("bodyRuns", runsByParagraph)
+            sectionArray.put(sectionIndex, section)
+            root.put("sections", sectionArray)
+        }
+    }
+    fun removeParagraphRun(sectionIndex: Int, paragraphIndex: Int, runIndex: Int) {
+        mutate { root ->
+            val sectionArray = root.optJSONArray("sections") ?: JSONArray()
+            val section = sectionArray.optJSONObject(sectionIndex) ?: JSONObject()
+            val runsByParagraph = section.optJSONArray("bodyRuns") ?: JSONArray()
+            val runs = runsByParagraph.optJSONArray(paragraphIndex) ?: JSONArray()
+            val rebuilt = JSONArray()
+            for (i in 0 until runs.length()) if (i != runIndex) rebuilt.put(runs.opt(i))
+            if (rebuilt.length() == 0) rebuilt.put(JSONObject().put("text", ""))
+            runsByParagraph.put(paragraphIndex, rebuilt)
+            section.put("bodyRuns", runsByParagraph)
+            sectionArray.put(sectionIndex, section)
+            root.put("sections", sectionArray)
+        }
+    }
     fun updateParagraphStyle(sectionIndex: Int, paragraphIndex: Int, styleKey: String, value: Any) {
         mutate { root ->
             val sectionArray = root.optJSONArray("sections") ?: JSONArray()
@@ -638,6 +692,44 @@ fun OfficeEditorDialog(
                                                 Text("$paragraphSize", color = EditorMuted, fontSize = 9.sp)
                                                 EditorAction("+") { updateParagraphStyle(index, paragraphIndex, "fontSize", (paragraphSize + 1).coerceAtMost(24)) }
                                             }
+                                            val bodyRuns = section.optJSONArray("bodyRuns") ?: JSONArray()
+                                            val paragraphRuns = bodyRuns.optJSONArray(paragraphIndex)
+                                                ?: JSONArray().put(JSONObject().put("text", body.optString(paragraphIndex)))
+                                            Text(if (isRussian) "Фрагменты текста" else "Text fragments", color = EditorMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                            (0 until paragraphRuns.length()).forEach { runIndex ->
+                                                val run = paragraphRuns.optJSONObject(runIndex) ?: JSONObject()
+                                                val runText = run.optString("text")
+                                                val runBold = run.optBoolean("bold", paragraphBold)
+                                                val runItalic = run.optBoolean("italic", paragraphItalic)
+                                                val runUnderline = run.optBoolean("underline", false)
+                                                val runSize = run.optInt("fontSize", paragraphSize).coerceIn(8, 48)
+                                                val runColor = run.optString("textColor", paragraphStyle.optString("textColor", "24202A"))
+                                                EditorField(
+                                                    (if (isRussian) "Фрагмент " else "Fragment ") + (runIndex + 1),
+                                                    runText,
+                                                    { value -> updateParagraphRun(index, paragraphIndex, runIndex, "text", value.take(20000)) },
+                                                    height = 54
+                                                )
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    EditorAction(if (runBold) "B" else "b") { updateParagraphRun(index, paragraphIndex, runIndex, "bold", !runBold) }
+                                                    EditorAction(if (runItalic) "I" else "i") { updateParagraphRun(index, paragraphIndex, runIndex, "italic", !runItalic) }
+                                                    EditorAction(if (runUnderline) "U̲" else "U") { updateParagraphRun(index, paragraphIndex, runIndex, "underline", !runUnderline) }
+                                                    EditorAction("−") { updateParagraphRun(index, paragraphIndex, runIndex, "fontSize", (runSize - 1).coerceAtLeast(8)) }
+                                                    Text("$runSize", color = EditorMuted, fontSize = 9.sp)
+                                                    EditorAction("+") { updateParagraphRun(index, paragraphIndex, runIndex, "fontSize", (runSize + 1).coerceAtMost(48)) }
+                                                    EditorAction(if (isRussian) "Удалить фрагмент" else "Remove fragment") { removeParagraphRun(index, paragraphIndex, runIndex) }
+                                                }
+                                                EditorField(
+                                                    if (isRussian) "Цвет фрагмента HEX" else "Fragment color HEX",
+                                                    runColor,
+                                                    { value ->
+                                                        val normalized = value.trim().removePrefix("#").uppercase().take(6)
+                                                        if (normalized.matches(Regex("[0-9A-F]{6}"))) updateParagraphRun(index, paragraphIndex, runIndex, "textColor", normalized)
+                                                    },
+                                                    height = 48
+                                                )
+                                            }
+                                            EditorAction(if (isRussian) "+ Добавить фрагмент" else "+ Add fragment") { addParagraphRun(index, paragraphIndex) }
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 EditorAction(alignmentLabels[alignmentIndex]) {
                                                     updateParagraphStyle(index, paragraphIndex, "alignment", alignments[(alignmentIndex + 1) % alignments.size])
