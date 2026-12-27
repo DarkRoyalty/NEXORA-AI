@@ -204,7 +204,7 @@ fun ResearchScreen(isRussian: Boolean) {
                     Button(onClick = {
                         scope.launch {
                             runCatching { ResearchApi.setCollectionBulk(selectedDois.toList(), collectionDraft.trim()); saved = ResearchApi.saved(); selectedDois = emptySet() }
-                                .onSuccess { message = if (isRussian) "Перемещено публикаций: ${it.optInt("updated")}." else "Sources moved: ${it.optInt("updated")}." }
+                                .onSuccess { message = if (isRussian) "Выбранные публикации перемещены." else "Selected sources moved." }
                                 .onFailure { message = it.message ?: "Bulk move failed" }
                         }
                     }, enabled = selectedDois.isNotEmpty() && collectionDraft.isNotBlank(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchAccent, contentColor = Color(0xFF21152F))) {
@@ -214,7 +214,7 @@ fun ResearchScreen(isRussian: Boolean) {
                 Button(onClick = {
                     scope.launch {
                         runCatching { ResearchApi.deleteSources(selectedDois.toList()); saved = ResearchApi.saved(); selectedDois = emptySet() }
-                            .onSuccess { message = if (isRussian) "Удалено публикаций: ${it.optLong("deleted")}." else "Sources deleted: ${it.optLong("deleted")}." }
+                            .onSuccess { message = if (isRussian) "Выбранные публикации удалены." else "Selected sources deleted." }
                             .onFailure { message = it.message ?: "Delete failed" }
                     }
                 }, enabled = selectedDois.isNotEmpty(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) {
