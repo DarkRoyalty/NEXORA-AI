@@ -677,3 +677,74 @@ def test_internal_research_search_validates_query_and_limit(monkeypatch):
         ))
     assert bad_limit.value.status_code == 400
 
+def test_edited_project_accepts_verified_research_sources():
+    from app.main import _validate_edited_content
+
+    source = {
+        "title": "Verified paper",
+        "authors": ["A. Author"],
+        "year": "2025",
+        "containerTitle": "Journal",
+        "publisher": "Publisher",
+        "type": "journal-article",
+        "doi": "10.1234/example",
+        "url": "https://doi.org/10.1234/example",
+        "metadataVerified": True,
+        "verificationProvider": "Crossref",
+    }
+    content = {
+        "title": "Research project",
+        "summary": "",
+        "sections": [{"heading": "Verified references", "body": ["[1] A. Author (2025). Verified paper. Journal. https://doi.org/10.1234/example"]}],
+        "slides": [{"title": "References", "bullets": ["[1] Verified paper"]}],
+        "sheets": [{"name": "Sources", "rows": [["Title", "DOI"], ["Verified paper", "10.1234/example"]]}],
+        "tables": [],
+        "sources": [source],
+    }
+    validated = _validate_edited_content(content)
+    assert validated["sources"][0]["doi"] == "10.1234/example"
+
+
+def test_edited_project_rejects_mismatched_research_source_url():
+    from copy import deepcopy
+    from app.main import _validate_edited_content
+
+    content = {
+        "title": "Research project",
+        "summary": "",
+        "sections": [],
+        "slides": [],
+        "sheets": [],
+        "tables": [],
+        "sources": [{
+            "title": "Verified paper",
+            "authors": [],
+            "doi": "10.1234/example",
+            "url": "https://example.com/paper",
+        }],
+    }
+    with pytest.raises(ValueError, match="URL does not match"):
+        _validate_edited_content(deepcopy(content))
+
+
+def test_edited_project_rejects_duplicate_research_dois():
+    from app.main import _validate_edited_content
+
+    source = {
+        "title": "Verified paper",
+        "authors": [],
+        "doi": "10.1234/example",
+        "url": "https://doi.org/10.1234/example",
+    }
+    content = {
+        "title": "Research project",
+        "summary": "",
+        "sections": [],
+        "slides": [],
+        "sheets": [],
+        "tables": [],
+        "sources": [source, dict(source)],
+    }
+    with pytest.raises(ValueError, match="duplicate source DOIs"):
+        _validate_edited_content(content)
+
