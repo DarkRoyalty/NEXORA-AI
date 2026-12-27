@@ -40,6 +40,21 @@ object ResearchApi {
         ProjectApi.requestResearch("/v1/research/sources/collection", "PUT", payload.toString())
     }
 
+    suspend fun setCollectionBulk(dois: List<String>, collection: String): JSONObject = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("dois", JSONArray(dois)).put("collection", collection)
+        JSONObject(ProjectApi.requestResearch("/v1/research/sources/collections", "PUT", payload.toString()))
+    }
+
+    suspend fun mergeCollections(fromCollections: List<String>, toCollection: String): JSONObject = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("fromCollections", JSONArray(fromCollections)).put("toCollection", toCollection)
+        JSONObject(ProjectApi.requestResearch("/v1/research/collections/merge", "POST", payload.toString()))
+    }
+
+    suspend fun deleteSources(dois: List<String>): JSONObject = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("dois", JSONArray(dois))
+        JSONObject(ProjectApi.requestResearch("/v1/research/sources", "DELETE", payload.toString()))
+    }
+
     private fun parseSources(array: JSONArray): List<ResearchSourceDto> =
         (0 until array.length()).mapNotNull { index ->
             array.optJSONObject(index)?.let(::parseSource)
