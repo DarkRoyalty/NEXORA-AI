@@ -224,7 +224,7 @@ fun ResearchScreen(isRussian: Boolean) {
                 )
                 Button(
                     onClick = {
-                        val dois = Regex("(?i)(?:doi\\s*=\\s*[{\\"']?|DO\\s+-\\s*|https?://(?:dx\\.)?doi\\.org/)(10\\.\\d{4,9}/[^\\s,}\\";]+)")
+                        val dois = Regex("(?i)(?:doi\\s*=\\s*\\{?|DO\\s+-\\s*|https?://(?:dx\\.)?doi\\.org/)(10\\.\\d{4,9}/[^\\s,};]+)")
                             .findAll(importText).map { it.groupValues[1].trimEnd('.', ')') }.distinct().take(50).toList()
                         if (dois.isEmpty()) {
                             message = if (isRussian) "В импортируемом тексте не найдены DOI." else "No DOI identifiers found in the import text."
