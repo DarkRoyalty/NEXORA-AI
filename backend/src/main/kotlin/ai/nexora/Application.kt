@@ -355,6 +355,7 @@ fun main() {
                             )
                         )
                         redis.hset("nexora:project:${job.id}", mapOf("ownerId" to user.id, "currentVersionId" to job.id, "currentVersionNumber" to "1", "createdAt" to job.createdAt))
+                        redis.set("nexora:project:${job.id}:version-counter", "1")
                         redis.zadd("nexora:project:${job.id}:versions", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
                         redis.zadd("nexora:user:${user.id}:projects", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
                         redis.lpush(
@@ -461,7 +462,9 @@ fun main() {
                         val previousId = root["currentVersionId"] ?: rootId
                         val previous = redis.hgetAll("nexora:job:$previousId")
                         if (previous.isNullOrEmpty() || previous["ownerId"] != user.id) return@use null
-                        val versionNumber = (redis.zcard("nexora:project:$rootId:versions") ?: 0L).toInt() + 1
+                        val counterKey = "nexora:project:$rootId:version-counter"
+                        redis.setnx(counterKey, redis.zcard("nexora:project:$rootId:versions").toString())
+                        val versionNumber = redis.incr(counterKey).toInt()
                         val createdAt = Instant.now().toString()
                         val id = UUID.randomUUID().toString()
                         val queued = QueuedProject(
