@@ -445,3 +445,26 @@ def test_office_editor_rejects_invalid_rich_text_formatting():
         }
         with pytest.raises(ValueError, match=message):
             worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_rejects_invalid_page_and_table_layout_options():
+    cases = [
+        ({"pageLayout": {"size": "A3"}}, "page size"),
+        ({"pageLayout": {"orientation": "diagonal"}}, "page orientation"),
+        ({"pageLayout": {"margin": "huge"}}, "page margin"),
+        ({"pageLayout": {"pageNumbers": "yes"}}, "page numbering"),
+        ({"tables": [{"name": "T", "headers": ["A"], "rows": [], "headerFill": "GGGGGG"}]}, "table headerFill"),
+        ({"tables": [{"name": "T", "headers": ["A"], "rows": [], "alignment": "diagonal"}]}, "table alignment"),
+        ({"tables": [{"name": "T", "headers": ["A"], "rows": [], "bandedRows": "yes"}]}, "banded rows"),
+    ]
+    for changed, message in cases:
+        edited_content = {"title": "Layout", "summary": "Test", "sections": [], "slides": [], "tables": []}
+        edited_content.update(changed)
+        payload = {
+            "id": "office-layout-invalid",
+            "description": "Reject invalid document layout options",
+            "formats": ["DOCX"],
+            "editedContent": edited_content,
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
