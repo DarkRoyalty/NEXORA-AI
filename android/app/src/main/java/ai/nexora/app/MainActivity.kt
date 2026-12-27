@@ -55,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.launch
 
 private val Canvas = Color(0xFF0D0B13)
@@ -660,6 +662,11 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
     var isCreatingVersion by remember { mutableStateOf(false) }
     var versionMessage by remember { mutableStateOf("") }
     var compareVersion by remember { mutableStateOf<ProjectJobDto?>(null) }
+    var isEditingContent by remember { mutableStateOf(false) }
+    var isSavingEdits by remember { mutableStateOf(false) }
+    var editTitle by remember { mutableStateOf("") }
+    var editSummary by remember { mutableStateOf("") }
+    var editBody by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
 
@@ -677,9 +684,18 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
         isDetailLoading = true
         detailError = ""
         downloadMessage = ""
+        isEditingContent = false
         scope.launch {
-            try { selectedProject = ProjectApi.getProject(project.id) }
-            catch (error: Exception) { detailError = error.message ?: if (isRussian) "Не удалось обновить проект." else "Could not refresh project." }
+            try {
+                val loaded = ProjectApi.getProject(project.id)
+                selectedProject = loaded
+                versions = ProjectApi.listVersions(loaded.rootProjectId)
+                editTitle = loaded.preview?.title.orEmpty()
+                editSummary = loaded.preview?.summary.orEmpty()
+                editBody = loaded.preview?.sections?.joinToString("\n\n") { section ->
+                    (if (section.heading.isNotBlank()) section.heading + "\n" else "") + section.body.joinToString("\n\n")
+                }.orEmpty()
+            } catch (error: Exception) { detailError = error.message ?: if (isRussian) "Не удалось обновить проект." else "Could not refresh project." }
             finally { isDetailLoading = false }
         }
     }
@@ -793,6 +809,69 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                             Text(if (isRussian) "Сравниваемая · v${compareVersion!!.versionNumber}" else "Compared · v${compareVersion!!.versionNumber}", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             Text(compareVersion!!.preview?.summary ?: compareVersion!!.description, color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
                             Text(if (isRussian) "Закрыть сравнение" else "Close comparison", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { compareVersion = null }.padding(vertical = 4.dp))
+                        }
+                    }
+                }
+            }
+            if (project.preview != null && project.status == "completed") {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.55f))) {
+                        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(if (isRussian) "Редактор документа" else "Document editor", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(if (isRussian) "Изменения сохраняются как новая версия. Исходные файлы останутся без изменений." else "Edits are saved as a new version. Original files remain unchanged.", color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+                            if (!isEditingContent) {
+                                Button(onClick = {
+                                    editTitle = project.contentJson?.let { runCatching { JSONObject(it).optString("title") }.getOrNull() }.orEmpty().ifBlank { project.preview.title }
+                                    editSummary = project.contentJson?.let { runCatching { JSONObject(it).optString("summary") }.getOrNull() }.orEmpty().ifBlank { project.preview.summary }
+                                    editBody = project.contentJson?.let { raw ->
+                                        runCatching {
+                                            val sections = JSONObject(raw).optJSONArray("sections") ?: JSONArray()
+                                            (0 until sections.length()).joinToString("\n\n") { index ->
+                                                val section = sections.optJSONObject(index) ?: JSONObject()
+                                                val heading = section.optString("heading")
+                                                val body = section.optJSONArray("body") ?: JSONArray()
+                                                (if (heading.isNotBlank()) heading + "\n" else "") + (0 until body.length()).joinToString("\n\n") { body.optString(it) }
+                                            }
+                                        }.getOrNull()
+                                    }.orEmpty().ifBlank { project.preview.sections.joinToString("\n\n") { section -> (if (section.heading.isNotBlank()) section.heading + "\n" else "") + section.body.joinToString("\n\n") } }
+                                    isEditingContent = true
+                                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))) {
+                                    Text(if (isRussian) "✎  Редактировать содержимое" else "✎  Edit document content", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (isRussian) "Заголовок" else "Title") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
+                                OutlinedTextField(value = editSummary, onValueChange = { editSummary = it }, modifier = Modifier.fillMaxWidth().height(110.dp), label = { Text(if (isRussian) "Краткое описание" else "Summary") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
+                                OutlinedTextField(value = editBody, onValueChange = { editBody = it }, modifier = Modifier.fillMaxWidth().height(280.dp), label = { Text(if (isRussian) "Разделы и текст" else "Sections and text") }, placeholder = { Text(if (isRussian) "Заголовки и абзацы..." else "Headings and paragraphs...") }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
+                                Text(if (isRussian) "Разделяйте абзацы пустой строкой. Слайды и таблицы сохраняются из исходной версии." else "Separate paragraphs with a blank line. Slides and spreadsheets are preserved from the source version.", color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            isSavingEdits = true
+                                            versionMessage = ""
+                                            try {
+                                                val content = project.contentJson?.let { JSONObject(it) } ?: JSONObject()
+                                                val sections = JSONArray()
+                                                val paragraphs = editBody.trim().split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }
+                                                sections.put(JSONObject().put("heading", if (paragraphs.size > 1) paragraphs.first().take(180) else "Edited content").put("body", JSONArray(if (paragraphs.size > 1) paragraphs.drop(1) else paragraphs)))
+                                                content.put("title", editTitle.trim()).put("summary", editSummary.trim()).put("sections", sections)
+                                                if (!content.has("slides")) content.put("slides", JSONArray())
+                                                if (!content.has("sheets")) content.put("sheets", JSONArray())
+                                                val saved = ProjectApi.createEditedVersion(project.rootProjectId, "User edited document content", project.formats, content.toString())
+                                                selectedProject = saved
+                                                isEditingContent = false
+                                                versions = ProjectApi.listVersions(project.rootProjectId)
+                                                versionMessage = if (isRussian) "Изменения сохранены как версия v${saved.versionNumber}. Файлы собираются..." else "Edits saved as version v${saved.versionNumber}. Rebuilding files..."
+                                            } catch (error: Exception) { versionMessage = error.message ?: if (isRussian) "Не удалось сохранить изменения." else "Could not save edits." }
+                                            finally { isSavingEdits = false }
+                                        }
+                                    },
+                                    enabled = editTitle.isNotBlank() && editSummary.isNotBlank() && editBody.isNotBlank() && !isSavingEdits,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))
+                                ) { Text(if (isSavingEdits) { if (isRussian) "Сохраняем..." else "Saving..." } else { if (isRussian) "Сохранить как новую версию" else "Save as new version" }, fontWeight = FontWeight.Bold) }
+                                Text(if (isRussian) "Отмена" else "Cancel", color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { isEditingContent = false }.padding(vertical = 5.dp))
+                            }
+                            if (versionMessage.isNotBlank()) Text(versionMessage, color = AccentBright, fontSize = 11.sp)
                         }
                     }
                 }
