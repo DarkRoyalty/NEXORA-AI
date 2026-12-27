@@ -50,7 +50,7 @@ for ($attempt = 0; $attempt -lt 60; $attempt++) {
     Start-Sleep -Seconds 2
 }
 if (-not $ready) {
-    docker compose logs --tail=80 api postgres redis worker
+    docker compose logs --tail=80 api postgres redis workers
     throw "The API did not become ready. See the service logs above."
 }
 
