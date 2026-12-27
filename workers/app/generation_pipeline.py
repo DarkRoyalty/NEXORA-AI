@@ -473,7 +473,7 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     io.BytesIO(_image_payload_bytes(image_spec["data"], image_spec["crop"])),
                     image_left, Inches(2.0), width=Inches(image_width),
                 )
-                picture._element._nvPicPr.cNvPr.set("descr", image_spec["alt"])
+                picture._element.nvPicPr.cNvPr.set("descr", image_spec["alt"])
             slide_table = item["table"]
             if slide_table["headers"]:
                 table_rows = [slide_table["headers"]] + slide_table["rows"]
