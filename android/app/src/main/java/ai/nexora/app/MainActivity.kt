@@ -852,7 +852,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                                                 val content = project.contentJson?.let { JSONObject(it) } ?: JSONObject()
                                                 val sections = JSONArray()
                                                 val paragraphs = editBody.trim().split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }
-                                                sections.put(JSONObject().put("heading", if (paragraphs.size > 1) paragraphs.first().take(180) else "Edited content").put("body", JSONArray(if (paragraphs.size > 1) paragraphs.drop(1) else paragraphs)))
+                                                sections.put(JSONObject().put("heading", "Content").put("body", JSONArray(paragraphs)))
                                                 content.put("title", editTitle.trim()).put("summary", editSummary.trim()).put("sections", sections)
                                                 if (!content.has("slides")) content.put("slides", JSONArray())
                                                 if (!content.has("sheets")) content.put("sheets", JSONArray())
