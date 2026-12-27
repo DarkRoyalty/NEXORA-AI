@@ -620,3 +620,60 @@ def test_office_editor_validates_freeform_slide_elements():
     too_many = {"title": "Too many layers", "summary": "Test", "slides": [{"title": "Canvas", "bullets": [], "elements": [{"type": "text"}] * 41}]}
     with pytest.raises(ValueError, match="layer limit"):
         worker_main._validate_edited_content(too_many)
+
+def test_internal_research_search_requires_internal_token(monkeypatch):
+    import asyncio
+    from app.main import ResearchSearchRequest, internal_research_search
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "research-internal-secret")
+    monkeypatch.setattr(
+        worker_main,
+        "search_crossref",
+        lambda query, limit=8: asyncio.sleep(0, result=[{
+            "title": "Verified paper",
+            "authors": ["A. Author"],
+            "year": "2025",
+            "containerTitle": "Journal",
+            "publisher": "Publisher",
+            "type": "journal-article",
+            "doi": "10.1234/example",
+            "url": "https://doi.org/10.1234/example",
+            "metadataVerified": True,
+            "verificationProvider": "Crossref",
+        }]),
+    )
+    result = asyncio.run(internal_research_search(
+        ResearchSearchRequest(query="AI in education", limit=3),
+        x_internal_token="research-internal-secret",
+    ))
+    assert result["provider"] == "Crossref"
+    assert result["metadataOnly"] is True
+    assert result["sources"][0]["doi"] == "10.1234/example"
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(internal_research_search(
+            ResearchSearchRequest(query="AI in education"),
+            x_internal_token="wrong-token",
+        ))
+    assert error.value.status_code == 401
+
+
+def test_internal_research_search_validates_query_and_limit(monkeypatch):
+    import asyncio
+    from app.main import ResearchSearchRequest, internal_research_search
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "research-internal-secret")
+    with pytest.raises(HTTPException) as short_query:
+        asyncio.run(internal_research_search(
+            ResearchSearchRequest(query="AI"),
+            x_internal_token="research-internal-secret",
+        ))
+    assert short_query.value.status_code == 400
+
+    with pytest.raises(HTTPException) as bad_limit:
+        asyncio.run(internal_research_search(
+            ResearchSearchRequest(query="AI in education", limit=9),
+            x_internal_token="research-internal-secret",
+        ))
+    assert bad_limit.value.status_code == 400
+
