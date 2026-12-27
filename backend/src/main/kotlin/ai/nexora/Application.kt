@@ -46,6 +46,22 @@ data class CreateProjectRequest(
 )
 
 @Serializable
+data class CreateVersionRequest(
+    val description: String,
+    val formats: List<String>
+)
+
+@Serializable
+data class ProjectVersion(
+    val id: String,
+    val versionNumber: Int,
+    val status: String,
+    val message: String,
+    val createdAt: String,
+    val isCurrent: Boolean
+)
+
+@Serializable
 data class GenerationEvent(
     val status: String,
     val message: String,
@@ -63,7 +79,10 @@ data class ProjectJob(
     val createdAt: String,
     val artifacts: JsonElement? = null,
     val preview: JsonElement? = null,
-    val history: List<GenerationEvent> = emptyList()
+    val history: List<GenerationEvent> = emptyList(),
+    val rootProjectId: String = id,
+    val versionNumber: Int = 1,
+    val sourceVersionId: String? = null
 )
 
 @Serializable
@@ -75,7 +94,10 @@ private data class QueuedProject(
     val formats: List<String>,
     val status: String,
     val message: String,
-    val createdAt: String
+    val createdAt: String,
+    val rootProjectId: String,
+    val versionNumber: Int,
+    val sourceVersionId: String? = null
 )
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -311,7 +333,9 @@ fun main() {
                     formats = job.formats,
                     status = job.status,
                     message = job.message,
-                    createdAt = job.createdAt
+                    createdAt = job.createdAt,
+                    rootProjectId = job.id,
+                    versionNumber = 1
                 )
                 try {
                     redisPool.resource.use { redis ->
@@ -325,9 +349,13 @@ fun main() {
                                 "formats" to json.encodeToString(job.formats),
                                 "status" to job.status,
                                 "message" to job.message,
-                                "createdAt" to job.createdAt
+                                "createdAt" to job.createdAt,
+                                "rootProjectId" to job.id,
+                                "versionNumber" to "1"
                             )
                         )
+                        redis.hset("nexora:project:${job.id}", mapOf("ownerId" to user.id, "currentVersionId" to job.id, "createdAt" to job.createdAt))
+                        redis.zadd("nexora:project:${job.id}:versions", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
                         redis.zadd("nexora:user:${user.id}:projects", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
                         redis.lpush(
                             "nexora:job:${job.id}:history",
@@ -365,16 +393,22 @@ fun main() {
                 val projects = try {
                     redisPool.resource.use { redis ->
                         redis.zrevrange("nexora:user:${user.id}:projects", 0, 49).mapNotNull { projectId ->
-                            val fields = redis.hgetAll("nexora:job:$projectId")
+                            val root = redis.hgetAll("nexora:project:$projectId")
+                            if (root.isNullOrEmpty() || root["ownerId"] != user.id) return@mapNotNull null
+                            val currentId = root["currentVersionId"] ?: projectId
+                            val fields = redis.hgetAll("nexora:job:$currentId")
                             if (fields.isNullOrEmpty() || fields["ownerId"] != user.id) null else ProjectJob(
-                                id = fields["id"] ?: projectId,
+                                id = fields["id"] ?: currentId,
                                 name = fields["name"] ?: "",
                                 description = fields["description"] ?: "",
                                 formats = runCatching { json.decodeFromString<List<String>>(fields["formats"] ?: "[]") }.getOrDefault(emptyList()),
                                 status = fields["status"] ?: "unknown",
                                 message = fields["message"] ?: "",
                                 createdAt = fields["createdAt"] ?: "",
-                                artifacts = safeArtifactMetadata(fields["artifacts"])
+                                artifacts = safeArtifactMetadata(fields["artifacts"]),
+                                rootProjectId = fields["rootProjectId"] ?: projectId,
+                                versionNumber = fields["versionNumber"]?.toIntOrNull() ?: 1,
+                                sourceVersionId = fields["sourceVersionId"]
                             )
                         }
                     }
@@ -383,6 +417,174 @@ fun main() {
                     return@get
                 }
                 call.respond(projects)
+            }
+
+            post("/v1/projects/{id}/versions") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@post
+                }
+                val rootId = call.parameters["id"]
+                val parsedId = rootId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                if (rootId.isNullOrBlank() || parsedId == null || parsedId.toString() != rootId.lowercase()) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_project_id"))
+                    return@post
+                }
+                val allowed = try {
+                    consumeRateLimit(redisPool, rateLimitKey("create-version", call.request.local.remoteAddress), limit = 5)
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                    return@post
+                }
+                if (!allowed) {
+                    call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                    return@post
+                }
+                val request = runCatching { call.receive<CreateVersionRequest>() }.getOrNull()
+                if (request == null) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_json"))
+                    return@post
+                }
+                val description = request.description.trim()
+                val formats = request.formats.map { it.uppercase() }.distinct()
+                if (description.length !in 10..12000 || formats.isEmpty() || formats.size > allowedFormats.size || formats.any { it !in allowedFormats }) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_version_request"))
+                    return@post
+                }
+                try {
+                    val response = redisPool.resource.use { redis ->
+                        val root = redis.hgetAll("nexora:project:$rootId")
+                        if (root.isNullOrEmpty() || root["ownerId"] != user.id) return@use null
+                        val previousId = root["currentVersionId"] ?: rootId
+                        val previous = redis.hgetAll("nexora:job:$previousId")
+                        if (previous.isNullOrEmpty() || previous["ownerId"] != user.id) return@use null
+                        val versionNumber = (redis.zcard("nexora:project:$rootId:versions") ?: 0L).toInt() + 1
+                        val createdAt = Instant.now().toString()
+                        val id = UUID.randomUUID().toString()
+                        val queued = QueuedProject(
+                            id = id,
+                            ownerId = user.id,
+                            name = root["name"] ?: previous["name"] ?: "NEXORA project",
+                            description = description,
+                            formats = formats,
+                            status = "queued",
+                            message = "New project version accepted and queued.",
+                            createdAt = createdAt,
+                            rootProjectId = rootId,
+                            versionNumber = versionNumber,
+                            sourceVersionId = previousId
+                        )
+                        redis.hset("nexora:job:$id", mapOf(
+                            "id" to id,
+                            "ownerId" to user.id,
+                            "name" to queued.name,
+                            "description" to description,
+                            "formats" to json.encodeToString(formats),
+                            "status" to "queued",
+                            "message" to queued.message,
+                            "createdAt" to createdAt,
+                            "rootProjectId" to rootId,
+                            "versionNumber" to versionNumber.toString(),
+                            "sourceVersionId" to previousId
+                        ))
+                        redis.zadd("nexora:project:$rootId:versions", Instant.parse(createdAt).toEpochMilli().toDouble(), id)
+                        redis.lpush("nexora:job:$id:history", json.encodeToString(GenerationEvent("queued", queued.message, createdAt)))
+                        redis.lpush("nexora:jobs", json.encodeToString(queued))
+                        ProjectJob(
+                            id = id,
+                            name = queued.name,
+                            description = description,
+                            formats = formats,
+                            status = "queued",
+                            message = queued.message,
+                            createdAt = createdAt,
+                            rootProjectId = rootId,
+                            versionNumber = versionNumber,
+                            sourceVersionId = previousId
+                        )
+                    }
+                    if (response == null) {
+                        call.respond(HttpStatusCode.NotFound, mapOf("error" to "project_not_found"))
+                    } else {
+                        call.respond(HttpStatusCode.Accepted, response)
+                    }
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "version_queue_unavailable"))
+                }
+            }
+
+            get("/v1/projects/{id}/versions") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@get
+                }
+                val rootId = call.parameters["id"]
+                val parsedId = rootId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                if (rootId.isNullOrBlank() || parsedId == null || parsedId.toString() != rootId.lowercase()) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_project_id"))
+                    return@get
+                }
+                try {
+                    val versions = redisPool.resource.use { redis ->
+                        val root = redis.hgetAll("nexora:project:$rootId")
+                        if (root.isNullOrEmpty() || root["ownerId"] != user.id) return@use null
+                        val currentId = root["currentVersionId"] ?: rootId
+                        redis.zrevrange("nexora:project:$rootId:versions", 0, 99).mapNotNull { versionId ->
+                            val fields = redis.hgetAll("nexora:job:$versionId")
+                            if (fields.isNullOrEmpty() || fields["ownerId"] != user.id) null else ProjectVersion(
+                                id = versionId,
+                                versionNumber = fields["versionNumber"]?.toIntOrNull() ?: 1,
+                                status = fields["status"] ?: "unknown",
+                                message = fields["message"] ?: "",
+                                createdAt = fields["createdAt"] ?: "",
+                                isCurrent = versionId == currentId
+                            )
+                        }
+                    }
+                    if (versions == null) call.respond(HttpStatusCode.NotFound, mapOf("error" to "project_not_found"))
+                    else call.respond(versions)
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "version_list_unavailable"))
+                }
+            }
+
+            post("/v1/projects/{id}/versions/{versionId}/activate") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@post
+                }
+                val rootId = call.parameters["id"]
+                val versionId = call.parameters["versionId"]
+                val validRoot = rootId?.let { runCatching { UUID.fromString(it) }.getOrNull()?.toString() == it.lowercase() } == true
+                val validVersion = versionId?.let { runCatching { UUID.fromString(it) }.getOrNull()?.toString() == it.lowercase() } == true
+                if (!validRoot || !validVersion) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_version_reference"))
+                    return@post
+                }
+                try {
+                    val activated = redisPool.resource.use { redis ->
+                        val root = redis.hgetAll("nexora:project:$rootId")
+                        val version = redis.hgetAll("nexora:job:$versionId")
+                        if (root.isNullOrEmpty() || root["ownerId"] != user.id || version.isNullOrEmpty() ||
+                            version["ownerId"] != user.id || version["rootProjectId"] != rootId || version["status"] != "completed") {
+                            false
+                        } else {
+                            redis.hset("nexora:project:$rootId", "currentVersionId", versionId)
+                            true
+                        }
+                    }
+                    if (!activated) call.respond(HttpStatusCode.NotFound, mapOf("error" to "completed_version_not_found"))
+                    else call.respond(mapOf("currentVersionId" to versionId, "status" to "activated"))
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "version_activation_unavailable"))
+                }
             }
 
             get("/v1/projects/{id}/artifacts/{index}/download-url") {
