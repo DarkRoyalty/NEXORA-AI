@@ -18,56 +18,112 @@ data class ProjectJobDto(
     val artifacts: List<ArtifactDto> = emptyList()
 )
 
+data class AuthSessionDto(
+    val accessToken: String,
+    val userId: String,
+    val email: String,
+    val expiresIn: Long
+)
+
 object ProjectApi {
+    @Volatile
+    private var accessToken: String? = null
+
+    fun setAccessToken(token: String?) {
+        accessToken = token
+    }
+
+    suspend fun register(email: String, password: String): AuthSessionDto =
+        authenticate("/v1/auth/register", email, password)
+
+    suspend fun login(email: String, password: String): AuthSessionDto =
+        authenticate("/v1/auth/login", email, password)
+
+    suspend fun logout() = withContext(Dispatchers.IO) {
+        requestText("/v1/auth/logout", "POST", null, authenticated = true)
+        accessToken = null
+    }
+
     suspend fun createProject(name: String, description: String, formats: List<String>): ProjectJobDto =
         withContext(Dispatchers.IO) {
             val payload = JSONObject()
                 .put("name", name)
                 .put("description", description)
                 .put("formats", JSONArray(formats))
-            request("/v1/projects", "POST", payload.toString())
+            parseProject(requestText("/v1/projects", "POST", payload.toString(), authenticated = true))
         }
 
     suspend fun getProject(id: String): ProjectJobDto = withContext(Dispatchers.IO) {
-        request("/v1/projects/$id", "GET", null)
+        parseProject(requestText("/v1/projects/$id", "GET", null, authenticated = true))
     }
 
-    private fun request(path: String, method: String, body: String?): ProjectJobDto {
+    private suspend fun authenticate(path: String, email: String, password: String): AuthSessionDto =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject()
+                .put("email", email.trim())
+                .put("password", password)
+            val json = JSONObject(requestText(path, "POST", payload.toString(), authenticated = false))
+            AuthSessionDto(
+                accessToken = json.getString("accessToken"),
+                userId = json.getString("userId"),
+                email = json.getString("email"),
+                expiresIn = json.optLong("expiresIn", 0)
+            )
+        }
+
+    private fun parseProject(text: String): ProjectJobDto {
+        val json = JSONObject(text)
+        return ProjectJobDto(
+            id = json.optString("id"),
+            name = json.optString("name"),
+            status = json.optString("status"),
+            message = json.optString("message"),
+            formats = json.optJSONArray("formats")?.let { array ->
+                (0 until array.length()).map { array.optString(it) }
+            } ?: emptyList(),
+            artifacts = json.optJSONArray("artifacts")?.let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    array.optJSONObject(index)?.let { item ->
+                        ArtifactDto(item.optString("name"), item.optString("downloadUrl"))
+                    }
+                }
+            } ?: emptyList()
+        )
+    }
+
+    private fun requestText(
+        path: String,
+        method: String,
+        body: String?,
+        authenticated: Boolean
+    ): String {
         val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10000
             readTimeout = 15000
             setRequestProperty("Accept", "application/json")
+            if (authenticated) {
+                val token = accessToken
+                    ?: throw IllegalStateException("authentication_required")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
         }
         try {
-            if (body != null) connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (body != null) {
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrElse {
-                throw IllegalStateException("API returned HTTP $code")
-            }
             if (code !in 200..299) {
-                throw IllegalStateException(json.optString("error", "API error HTTP $code"))
+                val error = runCatching { JSONObject(text).optString("error") }.getOrNull()
+                throw IllegalStateException(error?.takeIf { it.isNotBlank() } ?: "API error HTTP $code")
             }
-            return ProjectJobDto(
-                id = json.optString("id"),
-                name = json.optString("name"),
-                status = json.optString("status"),
-                message = json.optString("message"),
-                formats = json.optJSONArray("formats")?.let { array ->
-                    (0 until array.length()).map { array.optString(it) }
-                } ?: emptyList(),
-                artifacts = json.optJSONArray("artifacts")?.let { array ->
-                    (0 until array.length()).mapNotNull { index ->
-                        array.optJSONObject(index)?.let { item -> ArtifactDto(item.optString("name"), item.optString("downloadUrl")) }
-                    }
-                } ?: emptyList()
-            )
+            return text
         } finally {
             connection.disconnect()
         }
