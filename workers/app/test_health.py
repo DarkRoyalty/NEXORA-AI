@@ -515,3 +515,62 @@ def test_office_editor_validates_powerpoint_slide_table():
         }
         with pytest.raises(ValueError, match=message):
             worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_validates_image_attachments_and_limits():
+    image = {
+        "data": "data:image/jpeg;base64,AAAA",
+        "alt": "Example image",
+        "width": 3.5,
+        "alignment": "right",
+        "crop": False,
+    }
+    valid = {
+        "id": "image-attachment-valid",
+        "description": "Attach a picture to an office file",
+        "formats": ["DOCX", "PPTX"],
+        "editedContent": {
+            "title": "Visual report",
+            "summary": "Image validation",
+            "sections": [{"heading": "Reference", "body": ["Text"], "image": image}],
+            "slides": [{"title": "Slide", "bullets": [], "image": image}],
+        },
+    }
+    assert worker_main.process_project_message(json.dumps(valid))[1] == "ready_to_generate"
+
+    invalid_specs = [
+        ({"data": "data:image/svg+xml;base64,AAAA", "alt": "SVG", "width": 3.0}, "data is invalid"),
+        ({"data": "data:image/jpeg;base64," + ("A" * 520_001), "alt": "Large", "width": 3.0}, "data is invalid"),
+        ({"data": "data:image/jpeg;base64,AAAA", "alt": "Wide", "width": 9.0}, "width is invalid"),
+        ({"data": "data:image/jpeg;base64,AAAA", "alt": "Bad alignment", "width": 3.0, "alignment": "diagonal"}, "alignment is invalid"),
+        ({"data": "data:image/jpeg;base64,AAAA", "alt": "Bad crop", "width": 3.0, "crop": "yes"}, "crop option is invalid"),
+    ]
+    for spec, message in invalid_specs:
+        payload = {
+            "id": "image-attachment-invalid",
+            "description": "Reject unsafe image attachment metadata",
+            "formats": ["DOCX"],
+            "editedContent": {
+                "title": "Visual report",
+                "summary": "Image validation",
+                "sections": [{"heading": "Reference", "body": [], "image": spec}],
+            },
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
+
+    too_many = {
+        "id": "image-attachment-count",
+        "description": "Limit image count",
+        "formats": ["DOCX"],
+        "editedContent": {
+            "title": "Visual report",
+            "summary": "Image count",
+            "sections": [
+                {"heading": f"Section {index}", "body": [], "image": image}
+                for index in range(7)
+            ],
+        },
+    }
+    with pytest.raises(ValueError, match="too many images"):
+        worker_main.process_project_message(json.dumps(too_many))
