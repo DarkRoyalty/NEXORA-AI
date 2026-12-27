@@ -7,11 +7,12 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class ArtifactDto(val name: String, val downloadUrl: String)
+data class ArtifactDto(val name: String)
 
 data class ProjectJobDto(
     val id: String,
     val name: String,
+    val description: String,
     val status: String,
     val message: String,
     val formats: List<String>,
@@ -65,6 +66,13 @@ object ProjectApi {
         }
     }
 
+    suspend fun getArtifactDownloadUrl(projectId: String, artifactIndex: Int): String = withContext(Dispatchers.IO) {
+        val response = JSONObject(
+            requestText("/v1/projects/$projectId/artifacts/$artifactIndex/download-url", "GET", null, authenticated = true)
+        )
+        response.getString("downloadUrl")
+    }
+
     private suspend fun authenticate(path: String, email: String, password: String): AuthSessionDto =
         withContext(Dispatchers.IO) {
             val payload = JSONObject()
@@ -84,6 +92,7 @@ object ProjectApi {
         return ProjectJobDto(
             id = json.optString("id"),
             name = json.optString("name"),
+            description = json.optString("description"),
             status = json.optString("status"),
             message = json.optString("message"),
             formats = json.optJSONArray("formats")?.let { array ->
@@ -92,7 +101,7 @@ object ProjectApi {
             artifacts = json.optJSONArray("artifacts")?.let { array ->
                 (0 until array.length()).mapNotNull { index ->
                     array.optJSONObject(index)?.let { item ->
-                        ArtifactDto(item.optString("name"), item.optString("downloadUrl"))
+                        ArtifactDto(item.optString("name"))
                     }
                 }
             } ?: emptyList(),
