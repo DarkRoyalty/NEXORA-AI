@@ -98,9 +98,14 @@ def process_project_message(raw_payload: str) -> tuple[str, str, str]:
             raise ValueError("Edited document content is invalid")
         if len(json.dumps(edited_content, ensure_ascii=False)) > 250000:
             raise ValueError("Edited document content is too large")
-        for key in ("sections", "slides", "sheets"):
+        for key in ("sections", "slides", "sheets", "tables"):
             if key in edited_content and not isinstance(edited_content[key], list):
                 raise ValueError(f"Edited document {key} must be a list")
+        style = edited_content.get("style", {})
+        if not isinstance(style, dict):
+            raise ValueError("Edited document style must be an object")
+        if len(edited_content.get("sections", [])) > 100 or len(edited_content.get("slides", [])) > 100 or len(edited_content.get("sheets", [])) > 30 or len(edited_content.get("tables", [])) > 50:
+            raise ValueError("Edited document contains too many elements")
         return job_id, "ready_to_generate", "Edited document content validated. Rebuilding requested files."
     settings = AISettings.from_env()
     if not settings.configured:
