@@ -141,6 +141,36 @@ private fun requestShortLivedArtifactUrl(key: String): String {
 }
 
 
+@Serializable
+data class ResearchSearchRequest(val query: String, val limit: Int = 8)
+
+@Serializable
+data class ResearchSaveRequest(val doi: String)
+
+private fun requestResearchSources(query: String, limit: Int = 8): JsonArray {
+    val baseUrl = System.getenv("WORKERS_INTERNAL_URL") ?: "http://localhost:8090"
+    val internalToken = System.getenv("INTERNAL_API_TOKEN")?.takeIf { it.isNotBlank() }
+        ?: throw IllegalStateException("research_service_unavailable")
+    val connection = (URL(baseUrl.removeSuffix("/") + "/internal/research/search").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 5000
+        readTimeout = 15000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Accept", "application/json")
+        setRequestProperty("X-Internal-Token", internalToken)
+    }
+    try {
+        val body = json.encodeToString(mapOf("query" to query, "limit" to limit))
+        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw IllegalStateException("research_provider_unavailable")
+        return json.parseToJsonElement(response).jsonObject["sources"]?.jsonArray ?: JsonArray(emptyList())
+    } finally { connection.disconnect() }
+}
+
 private fun consumeRateLimit(
     redisPool: JedisPool,
     key: String,
@@ -716,6 +746,93 @@ fun main() {
                     )
                 )
             }
+            post("/v1/research/search") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@post
+                }
+                val request = runCatching { call.receive<ResearchSearchRequest>() }.getOrNull()
+                val query = request?.query?.trim().orEmpty()
+                if (query.length !in 3..300 || (request?.limit ?: 8) !in 1..8) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_research_query"))
+                    return@post
+                }
+                val allowed = runCatching { consumeRateLimit(redisPool, "nexora:rate:research:${user.id}", limit = 20) }.getOrElse {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                    return@post
+                }
+                if (!allowed) {
+                    call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                    return@post
+                }
+                try {
+                    val sources = withContext(Dispatchers.IO) { requestResearchSources(query, request?.limit ?: 8) }
+                    call.respond(buildJsonObject {
+                        put("sources", sources)
+                        put("provider", JsonPrimitive("Crossref"))
+                        put("metadataOnly", JsonPrimitive(true))
+                    })
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.BadGateway, mapOf("error" to "research_provider_unavailable"))
+                }
+            }
+
+            post("/v1/research/sources") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@post
+                }
+                val request = runCatching { call.receive<ResearchSaveRequest>() }.getOrNull()
+                val doi = request?.doi?.trim()?.lowercase().orEmpty()
+                if (!doi.matches(Regex("10\\.[0-9]{4,9}/[^\\s]{1,180}"))) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_doi"))
+                    return@post
+                }
+                try {
+                    val matches = withContext(Dispatchers.IO) { requestResearchSources(doi, 8) }
+                    val verified = matches.firstOrNull { item ->
+                        item.jsonObject["doi"]?.jsonPrimitive?.content?.equals(doi, ignoreCase = true) == true
+                    }
+                    if (verified == null) {
+                        call.respond(HttpStatusCode.NotFound, mapOf("error" to "doi_not_found"))
+                        return@post
+                    }
+                    withContext(Dispatchers.IO) {
+                        redisPool.resource.use { redis ->
+                            redis.hset("nexora:user:${user.id}:research-sources", doi, verified.toString())
+                        }
+                    }
+                    call.respond(HttpStatusCode.Created, verified)
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.BadGateway, mapOf("error" to "research_provider_unavailable"))
+                }
+            }
+
+            get("/v1/research/sources") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@get
+                }
+                try {
+                    val saved = withContext(Dispatchers.IO) {
+                        redisPool.resource.use { redis ->
+                            redis.hvals("nexora:user:${user.id}:research-sources")
+                                .mapNotNull { raw -> runCatching { json.parseToJsonElement(raw) }.getOrNull() }
+                        }
+                    }
+                    call.respond(JsonArray(saved))
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
+                }
+            }
+
         }
     }.start(wait = true)
 }
