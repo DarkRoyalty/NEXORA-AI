@@ -69,6 +69,10 @@ Validation:
 
 Returns HTTP 202 with a project job object containing `id`, `status`, `message`, selected formats and creation timestamp. The authenticated account ID is persisted as the project owner and included in the internal worker queue payload, not exposed as a client-controlled field.
 
+### GET /projects
+
+Returns the latest 50 projects owned by the authenticated account, newest first. The response is a JSON array of project job objects. An empty account returns `[]`; project owner IDs are never included in the response. The endpoint is rate limited.
+
 ### GET /projects/{id}
 
 Returns the latest state of the job only when the authenticated account owns it. An unknown project and a project belonging to another account both return HTTP 404. Invalid UUIDs return HTTP 400.
@@ -81,7 +85,7 @@ Current development limits per direct client connection address:
 - Registration: 5 requests/minute.
 - Login: 10 requests/minute.
 - Project creation: 10 requests/minute.
-- Project status reads: 120 requests/minute.
+- Project list and status reads: 120 requests/minute.
 
 Exceeding a limit returns HTTP 429 and `Retry-After: 60`. If Redis is unavailable, rate-limited operations fail closed.
 
