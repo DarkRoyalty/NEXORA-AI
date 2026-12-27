@@ -325,7 +325,11 @@ fun ResearchScreen(isRussian: Boolean) {
                     },
                     onOpen = { runCatching { uriHandler.openUri(source.url) } },
                     isSelected = source.doi in selectedDois,
-                    onSelect = { selectedDois = if (source.doi in selectedDois) selectedDois - source.doi else selectedDois + source.doi }
+                    onSelect = {
+                        if (source.doi in selectedDois) selectedDois = selectedDois - source.doi
+                        else if (selectedDois.size < 100) selectedDois = selectedDois + source.doi
+                        else message = if (isRussian) "За одну операцию можно выбрать не более 100 публикаций." else "Select up to 100 sources per operation."
+                    }
                 )
             }
         }
