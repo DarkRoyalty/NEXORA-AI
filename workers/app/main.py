@@ -92,6 +92,16 @@ def process_project_message(raw_payload: str) -> tuple[str, str, str]:
     job_id = payload["id"]
     if not payload.get("description") or not payload.get("formats"):
         raise ValueError("Project description and output formats are required")
+    edited_content = payload.get("editedContent")
+    if edited_content is not None:
+        if not isinstance(edited_content, dict) or not isinstance(edited_content.get("title"), str) or not isinstance(edited_content.get("summary"), str):
+            raise ValueError("Edited document content is invalid")
+        if len(json.dumps(edited_content, ensure_ascii=False)) > 250000:
+            raise ValueError("Edited document content is too large")
+        for key in ("sections", "slides", "sheets"):
+            if key in edited_content and not isinstance(edited_content[key], list):
+                raise ValueError(f"Edited document {key} must be a list")
+        return job_id, "ready_to_generate", "Edited document content validated. Rebuilding requested files."
     settings = AISettings.from_env()
     if not settings.configured:
         return job_id, "awaiting_provider", "Request validated. AI generation provider is not configured yet."
@@ -106,26 +116,30 @@ async def process_and_generate(raw_payload: str) -> None:
         return
 
     await asyncio.to_thread(_set_job_state, job_id, "generating_content", "AI is preparing structured document content.")
-    gateway = AIGateway()
-    source_version_id = payload.get("sourceVersionId")
-    source_content = None
-    source_preview = None
-    if source_version_id:
-        source_key = f"nexora:job:{source_version_id}"
-        source_content, source_preview = await asyncio.gather(
-            asyncio.to_thread(redis_client.hget, source_key, "sourceContent"),
-            asyncio.to_thread(redis_client.hget, source_key, "preview"),
+    edited_content = payload.get("editedContent")
+    if isinstance(edited_content, dict):
+        content = edited_content
+    else:
+        gateway = AIGateway()
+        source_version_id = payload.get("sourceVersionId")
+        source_content = None
+        source_preview = None
+        if source_version_id:
+            source_key = f"nexora:job:{source_version_id}"
+            source_content, source_preview = await asyncio.gather(
+                asyncio.to_thread(redis_client.hget, source_key, "sourceContent"),
+                asyncio.to_thread(redis_client.hget, source_key, "preview"),
+            )
+        revision_context = _build_revision_context(source_content, source_preview)
+        prompt = (
+            f"Project name: {payload.get('name', 'NEXORA project')}\n"
+            f"Requested output formats: {', '.join(payload['formats'])}\n"
+            f"{revision_context}\n"
+            f"User brief and requested changes:\n{payload['description']}\n"
+            "When revising an existing version, preserve correct and useful material, apply the requested changes, "
+            "and do not claim changes that are not reflected in the generated content."
         )
-    revision_context = _build_revision_context(source_content, source_preview)
-    prompt = (
-        f"Project name: {payload.get('name', 'NEXORA project')}\n"
-        f"Requested output formats: {', '.join(payload['formats'])}\n"
-        f"{revision_context}\n"
-        f"User brief and requested changes:\n{payload['description']}\n"
-        "When revising an existing version, preserve correct and useful material, apply the requested changes, "
-        "and do not claim changes that are not reflected in the generated content."
-    )
-    content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
+        content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
 
     preview = _build_preview(content)
     content_json = json.dumps(content, ensure_ascii=False)
