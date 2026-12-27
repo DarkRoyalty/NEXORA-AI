@@ -788,7 +788,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                             Text(if (isRussian) "Сравнение версий" else "Version comparison", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Text(if (isRussian) "Текущая · v${project.versionNumber}" else "Current · v${project.versionNumber}", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             Text(project.preview?.summary ?: project.description, color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
-                            Divider(color = Stroke)
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Stroke))
                             Text(if (isRussian) "Сравниваемая · v${compareVersion!!.versionNumber}" else "Compared · v${compareVersion!!.versionNumber}", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             Text(compareVersion!!.preview?.summary ?: compareVersion!!.description, color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
                             Text(if (isRussian) "Закрыть сравнение" else "Close comparison", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { compareVersion = null }.padding(vertical = 4.dp))
