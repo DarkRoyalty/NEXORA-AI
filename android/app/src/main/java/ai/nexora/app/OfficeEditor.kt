@@ -52,6 +52,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -698,7 +703,31 @@ fun OfficeEditorDialog(
                                             val bodyRuns = section.optJSONArray("bodyRuns") ?: JSONArray()
                                             val paragraphRuns = bodyRuns.optJSONArray(paragraphIndex)
                                                 ?: JSONArray().put(JSONObject().put("text", body.optString(paragraphIndex)))
-                                            Text(if (isRussian) "Фрагменты текста" else "Text fragments", color = EditorMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(if (isRussian) "Предпросмотр форматирования" else "Formatting preview", color = EditorMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                buildAnnotatedString {
+                                                    (0 until paragraphRuns.length()).forEach { previewIndex ->
+                                                        val previewRun = paragraphRuns.optJSONObject(previewIndex) ?: JSONObject()
+                                                        val previewColor = runCatching {
+                                                            Color(android.graphics.Color.parseColor("#" + previewRun.optString("textColor", paragraphStyle.optString("textColor", "24202A"))))
+                                                        }.getOrElse { EditorText }
+                                                        withStyle(
+                                                            SpanStyle(
+                                                                color = previewColor,
+                                                                fontSize = previewRun.optInt("fontSize", paragraphSize).coerceIn(8, 48).sp,
+                                                                fontWeight = if (previewRun.optBoolean("bold", paragraphBold)) FontWeight.Bold else FontWeight.Normal,
+                                                                fontStyle = if (previewRun.optBoolean("italic", paragraphItalic)) FontStyle.Italic else FontStyle.Normal,
+                                                                textDecoration = if (previewRun.optBoolean("underline", false)) TextDecoration.Underline else TextDecoration.None
+                                                            )
+                                                        ) {
+                                                            append(previewRun.optString("text"))
+                                                        }
+                                                    }
+                                                },
+                                                color = EditorText,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.fillMaxWidth().background(Color(0xFF171320), RoundedCornerShape(8.dp)).padding(9.dp)
+                                            )
                                             (0 until paragraphRuns.length()).forEach { runIndex ->
                                                 val run = paragraphRuns.optJSONObject(runIndex) ?: JSONObject()
                                                 val runText = run.optString("text")
