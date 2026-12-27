@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, suppress
 import redis
 from fastapi import FastAPI
 
-from app.ai_gateway import provider_status
+from app.ai_gateway import AISettings, provider_status
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
@@ -23,7 +23,10 @@ def process_project_message(raw_payload: str) -> tuple[str, str, str]:
     job_id = payload["id"]
     if not payload.get("description") or not payload.get("formats"):
         raise ValueError("Project description and output formats are required")
-    return job_id, "awaiting_provider", "Request validated. AI generation provider is not configured yet."
+    settings = AISettings.from_env()
+    if not settings.configured:
+        return job_id, "awaiting_provider", "Request validated. AI generation provider is not configured yet."
+    return job_id, "awaiting_pipeline", "AI provider is configured. Document generation and artifact delivery are not connected yet."
 
 
 async def queue_worker() -> None:
