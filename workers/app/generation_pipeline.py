@@ -1,0 +1,127 @@
+"""Editable office document generation from structured AI content."""
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from docx import Document
+from openpyxl import Workbook
+from pptx import Presentation
+from pptx.util import Inches, Pt
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+
+def _safe_name(value: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", value.strip()).strip("-")
+    return (cleaned or "nexora-project")[:64]
+
+
+def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
+    title = str(data.get("title") or "NEXORA AI document").strip()[:180]
+    summary = str(data.get("summary") or brief).strip()
+    sections = data.get("sections") if isinstance(data.get("sections"), list) else []
+    slides = data.get("slides") if isinstance(data.get("slides"), list) else []
+    sheets = data.get("sheets") if isinstance(data.get("sheets"), list) else []
+    normal_sections = []
+    for item in sections:
+        if isinstance(item, dict):
+            heading = str(item.get("heading") or "Section")[:180]
+            body = item.get("body") or []
+            if isinstance(body, str):
+                body = [body]
+            normal_sections.append({"heading": heading, "body": [str(x) for x in body if x is not None]})
+    normal_slides = []
+    for item in slides:
+        if isinstance(item, dict):
+            normal_slides.append({
+                "title": str(item.get("title") or title)[:180],
+                "bullets": [str(x) for x in (item.get("bullets") or [])][:12],
+                "notes": str(item.get("notes") or ""),
+            })
+    normal_sheets = []
+    for item in sheets:
+        if isinstance(item, dict):
+            rows = item.get("rows") if isinstance(item.get("rows"), list) else []
+            normal_sheets.append({
+                "name": str(item.get("name") or "Data")[:31],
+                "rows": [[str(cell) if cell is not None else "" for cell in row] for row in rows if isinstance(row, list)],
+            })
+    return {"title": title, "summary": summary, "sections": normal_sections, "slides": normal_slides, "sheets": normal_sheets}
+
+
+def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_name: str, output_dir: Path) -> list[Path]:
+    data = _normalise_content(content, project_name)
+    base = _safe_name(project_name)
+    created: list[Path] = []
+
+    if "DOCX" in formats:
+        path = output_dir / f"{base}.docx"
+        doc = Document()
+        doc.add_heading(data["title"], 0)
+        doc.add_paragraph(data["summary"])
+        for section in data["sections"]:
+            doc.add_heading(section["heading"], level=1)
+            for paragraph in section["body"]:
+                doc.add_paragraph(paragraph)
+        doc.save(path)
+        created.append(path)
+
+    if "PPTX" in formats:
+        path = output_dir / f"{base}.pptx"
+        deck = Presentation()
+        title_slide = deck.slides.add_slide(deck.slide_layouts[0])
+        title_slide.shapes.title.text = data["title"]
+        title_slide.placeholders[1].text = data["summary"][:500]
+        for item in data["slides"]:
+            slide = deck.slides.add_slide(deck.slide_layouts[1])
+            slide.shapes.title.text = item["title"]
+            frame = slide.placeholders[1].text_frame
+            frame.clear()
+            for index, bullet in enumerate(item["bullets"]):
+                paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+                paragraph.text = bullet
+                paragraph.level = 0
+            if item["notes"]:
+                slide.notes_slide.notes_text_frame.text = item["notes"]
+        deck.save(path)
+        created.append(path)
+
+    if "XLSX" in formats:
+        path = output_dir / f"{base}.xlsx"
+        book = Workbook()
+        book.remove(book.active)
+        sheets = data["sheets"] or [{"name": "Overview", "rows": [["Title", data["title"]], ["Summary", data["summary"]]]}]
+        for item in sheets:
+            sheet = book.create_sheet(title=item["name"] or "Data")
+            for row in item["rows"]:
+                sheet.append(row)
+        book.save(path)
+        created.append(path)
+
+    if "PDF" in formats:
+        path = output_dir / f"{base}.pdf"
+        styles = getSampleStyleSheet()
+        story = [Paragraph(data["title"], styles["Title"]), Spacer(1, 12), Paragraph(data["summary"], styles["BodyText"]), Spacer(1, 12)]
+        for section in data["sections"]:
+            story.append(Paragraph(section["heading"], styles["Heading2"]))
+            for paragraph in section["body"]:
+                story.append(Paragraph(paragraph.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), styles["BodyText"]))
+                story.append(Spacer(1, 6))
+        SimpleDocTemplate(str(path), pagesize=A4).build(story)
+        created.append(path)
+
+    if "ZIP" in formats:
+        path = output_dir / f"{base}-bundle.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for item in created:
+                archive.write(item, arcname=item.name)
+            archive.writestr("content.json", json.dumps(data, ensure_ascii=False, indent=2))
+        created.append(path)
+
+    return created
