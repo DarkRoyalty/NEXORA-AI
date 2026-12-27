@@ -47,8 +47,14 @@ private fun consumeRateLimit(
     limit: Long,
     windowSeconds: Long = 60
 ): Boolean = redisPool.resource.use { redis ->
-    val count = redis.incr(key)
-    if (count == 1L) redis.expire(key, windowSeconds)
+    val script = """
+        local count = redis.call('INCR', KEYS[1])
+        if count == 1 then
+            redis.call('EXPIRE', KEYS[1], ARGV[1])
+        end
+        return count
+    """.trimIndent()
+    val count = redis.eval(script, listOf(key), listOf(windowSeconds.toString())) as Long
     RateLimitPolicy.allows(count, limit)
 }
 
