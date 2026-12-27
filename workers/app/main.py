@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from app.ai_gateway import AIGateway, AISettings, provider_status
 from app.artifact_store import create_download_url, upload_artifacts
 from app.generation_pipeline import generate_artifacts
+from app.research_sources import attach_research_sources, search_crossref
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
@@ -441,15 +442,40 @@ async def process_and_generate(raw_payload: str) -> None:
         return
 
     edited_content = payload.get("editedContent")
+    research_requested = bool(re.search(
+        r"\\b(research|literature review|references|citations|evidence|studies|научн\\w*|исслед\\w*|источник\\w*|литературн\\w*)\\b",
+        str(payload.get("description", "")),
+        flags=re.IGNORECASE,
+    )) and not isinstance(edited_content, dict)
     await asyncio.to_thread(
         _set_job_state,
         job_id,
-        "generating_content",
-        "Preparing document files from your edits." if isinstance(edited_content, dict) else "AI is preparing structured document content.",
+        "researching_sources" if research_requested else "generating_content",
+        "Searching Crossref for DOI-backed scholarly metadata." if research_requested else (
+            "Preparing document files from your edits." if isinstance(edited_content, dict) else "AI is preparing structured document content."
+        ),
     )
     if isinstance(edited_content, dict):
         content = edited_content
     else:
+        sources = []
+        if research_requested:
+            try:
+                sources = await search_crossref(
+                    f"{payload.get('name', 'NEXORA project')} {payload.get('description', '')}",
+                    limit=6,
+                )
+            except Exception:
+                sources = []
+        await asyncio.to_thread(
+            _set_job_state,
+            job_id,
+            "generating_content",
+            "Crossref metadata retrieved. AI is drafting with source references." if sources else (
+                "No DOI-backed Crossref records were available. AI will not invent citations."
+                if research_requested else "AI is preparing structured document content."
+            ),
+        )
         gateway = AIGateway()
         source_version_id = payload.get("sourceVersionId")
         source_content = None
@@ -466,10 +492,22 @@ async def process_and_generate(raw_payload: str) -> None:
             f"Requested output formats: {', '.join(payload['formats'])}\n"
             f"{revision_context}\n"
             f"User brief and requested changes:\n{payload['description']}\n"
-            "When revising an existing version, preserve correct and useful material, apply the requested changes, "
+            + (
+                "Crossref metadata records retrieved for this research task (metadata is real; peer-review status and claim accuracy are not guaranteed):\n"
+                + json.dumps(sources, ensure_ascii=False)
+                + "\nUse only these records for numbered citations such as [1]. Never invent a DOI, author, title, quotation, statistic or source. "
+                "If these records do not support a claim, qualify it and do not cite it.\n"
+                if sources else (
+                    "No DOI-backed Crossref sources were available. Do not invent references or citations.\n"
+                    if research_requested else ""
+                )
+            )
+            + "When revising an existing version, preserve correct and useful material, apply the requested changes, "
             "and do not claim changes that are not reflected in the generated content."
         )
         content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
+        if sources:
+            content = attach_research_sources(content, sources, payload["formats"])
 
     preview = _build_preview(content)
     content_json = json.dumps(content, ensure_ascii=False)
