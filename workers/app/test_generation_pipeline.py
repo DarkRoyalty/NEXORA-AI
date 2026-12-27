@@ -165,3 +165,46 @@ def test_generates_rich_docx_paragraph_and_pptx_slide_formatting(tmp_path: Path)
     assert body[0].alignment == 3
     assert body[0].runs[0].font.bold is True
     assert body[0].runs[0].font.italic is True
+
+
+def test_generates_docx_page_layout_headers_numbers_and_styled_tables(tmp_path: Path):
+    content = {
+        "title": "Operations handbook",
+        "summary": "Layout and table style test",
+        "pageLayout": {
+            "size": "A4",
+            "orientation": "landscape",
+            "margin": "narrow",
+            "header": "NEXORA • INTERNAL",
+            "footer": "Confidential",
+            "pageNumbers": True,
+        },
+        "tables": [{
+            "name": "Status",
+            "headers": ["Area", "Status"],
+            "rows": [["Design", "Ready"], ["Backend", "In progress"], ["Mobile", "Review"]],
+            "headerFill": "3D245F",
+            "headerTextColor": "FFFFFF",
+            "bandedRows": True,
+            "bandFill": "EEE8F8",
+            "borderColor": "A18ABF",
+            "alignment": "center",
+        }],
+    }
+    generate_artifacts(content=content, formats=["DOCX"], project_name="Operations handbook", output_dir=tmp_path)
+    document = Document(tmp_path / "Operations-handbook.docx")
+    section = document.sections[0]
+    assert section.orientation == 1
+    assert section.page_width > section.page_height
+    assert round(section.left_margin.inches, 1) == 0.5
+    assert section.header.paragraphs[0].text == "NEXORA • INTERNAL"
+    assert "Confidential" in section.footer.paragraphs[0].text
+    assert len(document.tables) == 1
+    table = document.tables[0]
+    assert table.alignment == 1
+    header_shading = table.rows[0].cells[0]._tc.tcPr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}shd")
+    band_shading = table.rows[2].cells[0]._tc.tcPr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}shd")
+    assert header_shading is not None and header_shading.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}fill") == "3D245F"
+    assert band_shading is not None and band_shading.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}fill") == "EEE8F8"
+    assert table.rows[0].cells[0].paragraphs[0].runs[0].bold is True
+    assert str(table.rows[0].cells[0].paragraphs[0].runs[0].font.color.rgb) == "FFFFFF"
