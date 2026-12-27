@@ -72,7 +72,7 @@ The generator creates office file structures from AI output; it does not yet inc
 ## Current limitations and security
 
 - Provider access requires operator-supplied server-side credentials; no provider key is bundled in the APK.
-- Authentication and project ownership are now implemented as a development baseline, but the API is not yet production-ready. Email verification, password reset, refresh-token rotation, account recovery/deletion, per-account quotas, billing enforcement, durable database-backed job records, artifact lifecycle policies, project detail and artifact URL authorization, and production observability remain outstanding.
+- Authentication and project ownership are now implemented as a development baseline, but the API is not yet production-ready. Email verification, password reset, refresh-token rotation, account recovery/deletion, per-account quotas, billing enforcement, durable database-backed job records, artifact lifecycle policies, fully authenticated streaming downloads, and production observability remain outstanding.
 - Signed links are minted on demand and expire after five minutes. They remain bearer links during that short window, so do not share them. `INTERNAL_API_TOKEN` must be a strong random secret shared only by the API and worker containers. Configure `S3_PUBLIC_ENDPOINT` to a host reachable by the user downloading the file.
 - This is not a public production service until deployed and secured.
 
