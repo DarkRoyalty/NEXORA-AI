@@ -32,6 +32,19 @@ def _set_job_state(job_id: str, status: str, message: str) -> None:
     pipe.execute()
 
 
+def _mark_current_version(root_project_id: str, version_id: str, version_number: int) -> bool:
+    script = """
+    local current_number = tonumber(redis.call('HGET', KEYS[1], 'currentVersionNumber') or '0')
+    local next_number = tonumber(ARGV[1])
+    if next_number >= current_number then
+        redis.call('HSET', KEYS[1], 'currentVersionId', ARGV[2], 'currentVersionNumber', ARGV[1])
+        return 1
+    end
+    return 0
+    """
+    return bool(redis_client.eval(script, 1, f"nexora:project:{root_project_id}", str(version_number), version_id))
+
+
 def _build_preview(content: dict) -> dict:
     sections = content.get("sections", []) if isinstance(content.get("sections", []), list) else []
     slides = content.get("slides", []) if isinstance(content.get("slides", []), list) else []
@@ -119,6 +132,9 @@ async def process_and_generate(raw_payload: str) -> None:
             "artifacts": json.dumps(artifacts, ensure_ascii=False),
         },
     )
+    root_project_id = payload.get("rootProjectId") or job_id
+    version_number = int(payload.get("versionNumber") or 1)
+    await asyncio.to_thread(_mark_current_version, root_project_id, job_id, version_number)
     await asyncio.to_thread(_set_job_state, job_id, "completed", "Documents generated and stored. Download links are issued on demand and expire after five minutes.")
 
 
