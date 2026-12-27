@@ -37,7 +37,7 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
     edited_content = {
         "title": "Revised project title",
         "summary": "Updated by the user in the NEXORA editor.",
-        "sections": [{"heading": "Content", "body": ["First edited paragraph.", "Second edited paragraph."]}],
+        "sections": [{"heading": "Content", "body": ["First edited paragraph.", "Second edited paragraph."], "bodyStyles": [{"bold": False, "italic": True, "fontSize": 14}, {"bold": True, "italic": False, "fontSize": 18}]}],
         "slides": [{"title": "Preserved slide", "bullets": ["Existing bullet"]}],
         "sheets": [{"name": "Preserved", "rows": [["Field", "Value"], ["Status", "Kept"], ["Total", "=SUM(B2:B2)"]]}],
         "tables": [{"name": "Summary table", "headers": ["Metric", "Value"], "rows": [["Completion", "100%"]]}],
@@ -54,11 +54,23 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
     assert document.paragraphs[0].text == "Revised project title"
     assert "First edited paragraph." in [paragraph.text for paragraph in document.paragraphs]
     assert len(document.tables) == 1
-    body_run = next(run for paragraph in document.paragraphs for run in paragraph.runs if run.text == "First edited paragraph.")
-    assert body_run.bold is True and body_run.italic is True
+    body_runs = {
+        run.text: run
+        for paragraph in document.paragraphs
+        for run in paragraph.runs
+    }
+    first_run = body_runs["First edited paragraph."]
+    second_run = body_runs["Second edited paragraph."]
+    assert first_run.bold is False and first_run.italic is True
+    assert first_run.font.size.pt == 14
+    assert second_run.bold is True and second_run.italic is False
+    assert second_run.font.size.pt == 18
     deck = Presentation(tmp_path / "Edited-project.pptx")
     assert deck.slides[1].shapes.title.text == "Preserved slide"
     workbook = load_workbook(tmp_path / "Edited-project.xlsx")
     assert workbook["Preserved"]["B2"].value == "Kept"
     assert workbook["Preserved"]["B3"].value == "=SUM(B2:B2)"
+    assert workbook["Preserved"].freeze_panes == "A2"
+    assert workbook["Preserved"].auto_filter.ref == "A1:B3"
+    assert workbook["Preserved"]["A1"].font.bold is True
     assert (tmp_path / "Edited-project.pdf").stat().st_size > 500
