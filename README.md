@@ -7,8 +7,8 @@ AI Office & Document Generation Platform.
 - Kotlin/Ktor API and Redis-backed project queue
 - Python worker with a server-side OpenAI-compatible provider gateway
 - Editable DOCX, PPTX, XLSX, PDF and ZIP artifact generation
-- S3-compatible MinIO storage with on-demand five-minute signed download links
-- PostgreSQL, Redis and MinIO local infrastructure foundations
+- S3-compatible SeaweedFS storage with on-demand five-minute signed download links
+- PostgreSQL, Redis and SeaweedFS local infrastructure
 
 ## Repository layout
 - `android/` — Android application
@@ -32,7 +32,8 @@ The script creates a private `.env` with fresh local secrets on first run, build
 Local endpoints:
 - API health: `http://localhost:8080/health`
 - Worker health: `http://localhost:8090/health`
-- MinIO console: `http://localhost:9001`
+- S3 object API: `http://localhost:9000`
+- SeaweedFS master/admin UI: `http://localhost:9333` (local machine only)
 
 The Android debug build defaults to `http://10.0.2.2:8080`, which reaches the host computer from the Android emulator. For a physical phone on the same Wi-Fi, build with the computer's LAN address, for example:
 
@@ -78,7 +79,7 @@ Project creation example:
 1. The worker validates the queued project.
 2. The configured AI provider produces structured document content (title, report sections, presentation slides and spreadsheet data).
 3. The generation pipeline creates editable DOCX, PPTX and XLSX files, a PDF report, and/or a ZIP bundle.
-4. Files are uploaded to MinIO/S3-compatible storage.
+4. Files are uploaded to SeaweedFS/S3-compatible storage.
 5. The worker stores a bounded text preview and appends status events to the generation timeline. The job is marked `completed`; artifact metadata stores object keys only. After an owner-authorized request, the worker creates a signed URL valid for five minutes.
 
 The Android project detail screen shows a bounded text preview, generation-state history, immutable version history, side-by-side summary comparison, new-version creation and restoration of completed versions. For completed generations with stored structured source content, the in-app Office editor allows changes to title, summary and report text, bold/italic styling, document tables, presentation slide titles and bullets, and workbook sheets using tab-separated cells. Saving creates a separate version and rebuilds the requested files without requiring an AI provider. Existing speaker notes are retained when slides are edited; spreadsheet formulas beginning with `=` are passed through to XLSX generation. Each generation is stored as a separate version; the active version pointer advances only when a generation completes successfully, and late completion of an older job cannot replace a newer completed version. The generator creates office file structures from AI output; it does not yet include in-app office/PDF rendering, in-app PDF/DOCX rendering, advanced page-layout editing, visual cell-grid editing, charts/diagrams, source verification or web research retrieval. Research output must not invent sources, DOI identifiers or citations. Those capabilities require separate verified retrieval and validation stages.
