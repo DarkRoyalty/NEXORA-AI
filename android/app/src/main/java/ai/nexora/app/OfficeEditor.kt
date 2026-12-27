@@ -213,6 +213,13 @@ fun OfficeEditorDialog(
             slide.put("design", design)
         }
     }
+    fun updatePageLayout(styleKey: String, value: Any) {
+        mutate { root ->
+            val page = root.optJSONObject("pageLayout") ?: JSONObject()
+            page.put(styleKey, value)
+            root.put("pageLayout", page)
+        }
+    }
     fun updateSlideChart(slideIndex: Int, chartIndex: Int, block: (JSONObject) -> Unit) {
         updateObjectArray("slides", slideIndex) { slide ->
             val charts = slide.optJSONArray("charts") ?: JSONArray()
@@ -375,6 +382,27 @@ fun OfficeEditorDialog(
                         "document" -> {
                             EditorField(if (isRussian) "Название" else "Title", content.optString("title"), { text("title", it) })
                             EditorField(if (isRussian) "Краткое описание" else "Summary", content.optString("summary"), { text("summary", it) }, height = 90)
+                            val page = content.optJSONObject("pageLayout") ?: JSONObject()
+                            EditorCard {
+                                Text(if (isRussian) "Параметры страницы DOCX" else "DOCX page setup", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val pageSize = page.optString("size", "A4")
+                                    EditorAction("Формат: $pageSize") { updatePageLayout("size", if (pageSize == "A4") "LETTER" else "A4") }
+                                    val orientation = page.optString("orientation", "portrait")
+                                    EditorAction(if (orientation == "portrait") (if (isRussian) "Книжная" else "Portrait") else (if (isRussian) "Альбомная" else "Landscape")) {
+                                        updatePageLayout("orientation", if (orientation == "portrait") "landscape" else "portrait")
+                                    }
+                                }
+                                val margin = page.optString("margin", "normal")
+                                EditorAction((if (isRussian) "Поля: " else "Margins: ") + when (margin) { "narrow" -> if (isRussian) "Узкие" else "Narrow"; "wide" -> if (isRussian) "Широкие" else "Wide"; else -> if (isRussian) "Обычные" else "Normal" }) {
+                                    updatePageLayout("margin", when (margin) { "normal" -> "narrow"; "narrow" -> "wide"; else -> "normal" })
+                                }
+                                EditorField(if (isRussian) "Текст верхнего колонтитула" else "Header text", page.optString("header"), { updatePageLayout("header", it) }, height = 52)
+                                EditorField(if (isRussian) "Текст нижнего колонтитула" else "Footer text", page.optString("footer"), { updatePageLayout("footer", it) }, height = 52)
+                                EditorAction(if (page.optBoolean("pageNumbers", false)) (if (isRussian) "✓ Нумерация страниц" else "✓ Page numbers") else (if (isRussian) "Добавить номера страниц" else "Add page numbers")) {
+                                    updatePageLayout("pageNumbers", !page.optBoolean("pageNumbers", false))
+                                }
+                            }
                             (0 until sections.length()).forEach { index ->
                                 val section = sections.optJSONObject(index) ?: JSONObject()
                                 EditorCard {
@@ -569,6 +597,34 @@ fun OfficeEditorDialog(
                                         EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("tables", index) }
                                     }
                                     EditorField(if (isRussian) "Название таблицы" else "Table name", table.optString("name"), { value -> updateObjectArray("tables", index) { it.put("name", value) } })
+                                    val tableAlignment = table.optString("alignment", "left")
+                                    val alignments = listOf("left", "center", "right")
+                                    val alignLabels = if (isRussian) listOf("Слева", "По центру", "Справа") else listOf("Left", "Center", "Right")
+                                    val alignmentIndex = alignments.indexOf(tableAlignment).coerceAtLeast(0)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        EditorAction((if (isRussian) "Выравнивание: " else "Alignment: ") + alignLabels[alignmentIndex]) {
+                                            updateObjectArray("tables", index) { it.put("alignment", alignments[(alignmentIndex + 1) % alignments.size]) }
+                                        }
+                                        EditorAction(if (table.optBoolean("bandedRows", true)) (if (isRussian) "✓ Чередование строк" else "✓ Banded rows") else (if (isRussian) "Чередование строк" else "Banded rows")) {
+                                            updateObjectArray("tables", index) { it.put("bandedRows", !table.optBoolean("bandedRows", true)) }
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(Modifier.weight(1f)) {
+                                            EditorField(if (isRussian) "Заливка заголовка HEX" else "Header fill HEX", table.optString("headerFill", "4A2870"), { value -> updateObjectArray("tables", index) { it.put("headerFill", value.trim().removePrefix("#").uppercase().take(6)) } }, height = 48)
+                                        }
+                                        Box(Modifier.weight(1f)) {
+                                            EditorField(if (isRussian) "Цвет текста HEX" else "Header text HEX", table.optString("headerTextColor", "FFFFFF"), { value -> updateObjectArray("tables", index) { it.put("headerTextColor", value.trim().removePrefix("#").uppercase().take(6)) } }, height = 48)
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(Modifier.weight(1f)) {
+                                            EditorField(if (isRussian) "Цвет чётных строк HEX" else "Band fill HEX", table.optString("bandFill", "F3EFF8"), { value -> updateObjectArray("tables", index) { it.put("bandFill", value.trim().removePrefix("#").uppercase().take(6)) } }, height = 48)
+                                        }
+                                        Box(Modifier.weight(1f)) {
+                                            EditorField(if (isRussian) "Цвет границ HEX" else "Border HEX", table.optString("borderColor", "D8D0E2"), { value -> updateObjectArray("tables", index) { it.put("borderColor", value.trim().removePrefix("#").uppercase().take(6)) } }, height = 48)
+                                        }
+                                    }
                                     val headers = table.optJSONArray("headers") ?: JSONArray()
                                     EditorField(if (isRussian) "Заголовки столбцов — через Tab" else "Column headers — separated by Tab", (0 until headers.length()).joinToString("\t") { headers.optString(it) }, { value ->
                                         val list = JSONArray()
