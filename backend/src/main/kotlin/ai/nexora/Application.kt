@@ -77,7 +77,7 @@ fun main() {
             }
 
             post("/v1/projects") {
-                val clientKey = rateLimitKey("create", call.request.origin.remoteHost)
+                val clientKey = rateLimitKey("create", call.request.local.remoteAddress)
                 val allowed = try {
                     consumeRateLimit(redisPool, clientKey, limit = 10)
                 } catch (_: Exception) {
@@ -150,7 +150,7 @@ fun main() {
                     return@get
                 }
 
-                val clientKey = rateLimitKey("status", call.request.origin.remoteHost)
+                val clientKey = rateLimitKey("status", call.request.local.remoteAddress)
                 val allowed = try {
                     consumeRateLimit(redisPool, clientKey, limit = 120)
                 } catch (_: Exception) {
