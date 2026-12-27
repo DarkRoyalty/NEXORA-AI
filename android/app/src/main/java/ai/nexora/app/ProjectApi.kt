@@ -12,7 +12,8 @@ data class ArtifactDto(val name: String, val downloadUrl: String)\n\ndata class 
     val name: String,
     val status: String,
     val message: String,
-    val formats: List<String>
+    val formats: List<String>,
+    val artifacts: List<ArtifactDto> = emptyList()
 )
 
 object ProjectApi {
@@ -58,6 +59,11 @@ object ProjectApi {
                 message = json.optString("message"),
                 formats = json.optJSONArray("formats")?.let { array ->
                     (0 until array.length()).map { array.optString(it) }
+                } ?: emptyList(),
+                artifacts = json.optJSONArray("artifacts")?.let { array ->
+                    (0 until array.length()).mapNotNull { index ->
+                        array.optJSONObject(index)?.let { item -> ArtifactDto(item.optString("name"), item.optString("downloadUrl")) }
+                    }
                 } ?: emptyList()
             )
         } finally {
