@@ -77,8 +77,11 @@ object OfficeBinaryParser {
     private fun parseDocx(entries: Map<String, String>, fileName: String): JSONObject {
         val xml = entries["word/document.xml"] ?: throw IllegalArgumentException("docx_document_xml_missing")
         val paragraphs = JSONArray()
+        val paragraphRuns = JSONArray()
+        val paragraphStyles = JSONArray()
         val tables = JSONArray()
         val currentParagraph = StringBuilder()
+        val currentRunText = StringBuilder()
         val currentCell = StringBuilder()
         val currentRow = JSONArray()
         val currentTableRows = JSONArray()
@@ -86,25 +89,102 @@ object OfficeBinaryParser {
         var inTable = false
         var inRow = false
         var inCell = false
+        var inRun = false
+        var runBold = false
+        var runItalic = false
+        var runUnderline = false
+        var runFontSize = 0
+        var runColor = ""
+        var paragraphAlignment = "left"
+        var paragraphHasStyle = false
+        val runs = JSONArray()
         val p = parser(xml)
+
+        fun wordValue(parser: XmlPullParser): String =
+            parser.getAttributeValue("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val")
+                ?: parser.getAttributeValue(null, "w:val").orEmpty()
+
+        fun flushRun() {
+            val text = currentRunText.toString()
+            if (text.isNotEmpty()) {
+                val run = JSONObject().put("text", text)
+                if (runBold) run.put("bold", true)
+                if (runItalic) run.put("italic", true)
+                if (runUnderline) run.put("underline", true)
+                if (runFontSize in 8..48) run.put("fontSize", runFontSize)
+                if (runColor.matches(Regex("[0-9A-Fa-f]{6}"))) run.put("textColor", runColor.uppercase())
+                runs.put(run)
+                currentRunText.setLength(0)
+            }
+        }
+
         while (p.eventType != XmlPullParser.END_DOCUMENT) {
             when (p.eventType) {
                 XmlPullParser.START_TAG -> when (localName(p)) {
-                    "tbl" -> { inTable = true }
-                    "tr" -> { inRow = true }
+                    "tbl" -> inTable = true
+                    "tr" -> inRow = true
                     "tc" -> { inCell = true; currentCell.setLength(0) }
-                    "p" -> { inParagraph = true; currentParagraph.setLength(0) }
-                    "t" -> if (inParagraph) currentParagraph.append(p.nextText())
-                    "tab" -> if (inParagraph) currentParagraph.append('\t')
-                    "br", "cr" -> if (inParagraph) currentParagraph.append('\n')
+                    "p" -> {
+                        inParagraph = true
+                        currentParagraph.setLength(0)
+                        while (runs.length() > 0) runs.remove(runs.length() - 1)
+                        paragraphAlignment = "left"
+                        paragraphHasStyle = false
+                    }
+                    "r" -> {
+                        inRun = true
+                        currentRunText.setLength(0)
+                        runBold = false
+                        runItalic = false
+                        runUnderline = false
+                        runFontSize = 0
+                        runColor = ""
+                    }
+                    "b" -> if (inRun) runBold = wordValue(p) != "0" && wordValue(p) != "false"
+                    "i" -> if (inRun) runItalic = wordValue(p) != "0" && wordValue(p) != "false"
+                    "u" -> if (inRun) runUnderline = wordValue(p).isNotBlank() && wordValue(p) != "none"
+                    "sz" -> if (inRun) runFontSize = (wordValue(p).toIntOrNull() ?: 0) / 2
+                    "color" -> if (inRun) runColor = wordValue(p).removePrefix("#")
+                    "jc" -> if (inParagraph && !inTable) {
+                        paragraphAlignment = when (wordValue(p)) {
+                            "center" -> "center"
+                            "right", "end" -> "right"
+                            "both", "distribute" -> "justify"
+                            else -> "left"
+                        }
+                        paragraphHasStyle = true
+                    }
+                    "t" -> if (inParagraph) {
+                        val text = p.nextText()
+                        if (inRun) currentRunText.append(text)
+                        currentParagraph.append(text)
+                    }
+                    "tab" -> if (inParagraph) {
+                        if (inRun) currentRunText.append('\t')
+                        currentParagraph.append('\t')
+                    }
+                    "br", "cr" -> if (inParagraph) {
+                        if (inRun) currentRunText.append('\n')
+                        currentParagraph.append('\n')
+                    }
                 }
                 XmlPullParser.END_TAG -> when (localName(p)) {
+                    "r" -> {
+                        if (inRun) flushRun()
+                        inRun = false
+                    }
                     "p" -> {
                         if (inParagraph && currentParagraph.isNotBlank()) {
                             if (inTable && inCell) {
                                 if (currentCell.isNotEmpty()) currentCell.append('\n')
                                 currentCell.append(currentParagraph)
-                            } else if (!inTable) paragraphs.put(currentParagraph.toString())
+                            } else if (!inTable) {
+                                paragraphs.put(currentParagraph.toString())
+                                paragraphRuns.put(runs.copyArray())
+                                val style = JSONObject()
+                                if (paragraphHasStyle || paragraphAlignment != "left") style.put("alignment", paragraphAlignment)
+                                paragraphStyles.put(style)
+                            }
                         }
                         inParagraph = false
                     }
@@ -129,7 +209,14 @@ object OfficeBinaryParser {
             p.next()
         }
         val sections = JSONArray()
-        if (paragraphs.length() > 0) sections.put(JSONObject().put("heading", "Document").put("body", paragraphs))
+        if (paragraphs.length() > 0) {
+            val section = JSONObject().put("heading", "Document").put("body", paragraphs)
+                .put("bodyRuns", paragraphRuns)
+            if ((0 until paragraphStyles.length()).any { paragraphStyles.optJSONObject(it)?.length() ?: 0 > 0 }) {
+                section.put("bodyStyles", paragraphStyles)
+            }
+            sections.put(section)
+        }
         return JSONObject()
             .put("title", fileName.substringBeforeLast('.'))
             .put("summary", "")
