@@ -74,6 +74,23 @@ Project creation example:
 }
 ```
 
+## Research library
+
+The authenticated Research module searches DOI-backed bibliographic metadata through Crossref. Users can save records into their account library, filter by title, author, year, journal, DOI or collection, and assign saved publications to named collections. Collection assignments are stored per account in Redis.
+
+The Research library supports BibTeX and RIS import/export:
+- Import accepts pasted BibTeX or RIS text, extracts DOI identifiers, and re-resolves each DOI through Crossref before saving. Imported author/title/year text is not trusted as verified metadata.
+- Export copies the currently filtered library records to the clipboard in BibTeX or RIS form.
+- Up to 50 DOI records are processed per import action.
+
+Research endpoints require an authenticated bearer session:
+- `POST /v1/research/search` — search Crossref metadata.
+- `POST /v1/research/sources` — resolve a DOI through Crossref and save its metadata to the account library.
+- `GET /v1/research/sources` — list saved metadata and collection labels.
+- `PUT /v1/research/sources/collection` — assign or clear a collection for a saved DOI.
+
+Crossref confirms that a bibliographic metadata record and DOI exist; it does not certify peer-review status, scientific quality or the truth of a publication's conclusions. DOI-backed metadata is not a substitute for reading and evaluating the underlying research.
+
 ## Generation pipeline
 
 1. The worker validates the queued project.
