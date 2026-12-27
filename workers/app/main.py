@@ -418,7 +418,7 @@ def _validate_edited_content(content: object) -> dict:
         url = source.get("url", "")
         if not isinstance(title, str) or not title.strip() or len(title) > 400:
             raise ValueError("Edited document source title is invalid")
-        if not isinstance(doi, str) or not re.fullmatch(r"10\\.[0-9]{4,9}/[^\\s]{1,180}", doi):
+        if not isinstance(doi, str) or not re.fullmatch(r"10\.[0-9]{4,9}/[^\s]{1,180}", doi):
             raise ValueError("Edited document source DOI is invalid")
         if doi.lower() in seen_source_dois:
             raise ValueError("Edited document contains duplicate source DOIs")
