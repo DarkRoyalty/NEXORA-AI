@@ -257,17 +257,21 @@ object OfficeBinaryParser {
             .sortedBy { it.substringAfter("slide").substringBefore(".").toIntOrNull() ?: Int.MAX_VALUE }
         val slides = JSONArray()
         slideNames.forEach { name ->
-            val paragraphs = extractDrawingParagraphs(entries[name].orEmpty())
-            if (paragraphs.isNotEmpty()) {
+            val slideXml = entries[name].orEmpty()
+            val paragraphs = extractDrawingParagraphs(slideXml)
+            val importedTable = extractDrawingTable(slideXml)
+            val slideNumber = name.substringAfter("slide").substringBefore(".")
+            val noteXml = entries["ppt/notesSlides/notesSlide${slideNumber}.xml"].orEmpty()
+            val notes = extractDrawingParagraphs(noteXml).filterNot { it.matches(Regex("[0-9]+")) }.joinToString("\n")
+            val slide = if (paragraphs.isNotEmpty()) {
                 val bullets = JSONArray()
                 paragraphs.drop(1).forEach { bullets.put(it) }
-                val slideNumber = name.substringAfter("slide").substringBefore(".")
-                val noteXml = entries["ppt/notesSlides/notesSlide${slideNumber}.xml"].orEmpty()
-                val notes = extractDrawingParagraphs(noteXml).filterNot { it.matches(Regex("[0-9]+")) }.joinToString("\n")
-                slides.put(JSONObject().put("title", paragraphs.first()).put("bullets", bullets).put("notes", notes))
+                JSONObject().put("title", paragraphs.first()).put("bullets", bullets).put("notes", notes)
             } else {
-                slides.put(JSONObject().put("title", "Slide ${slides.length() + 1}").put("bullets", JSONArray()).put("notes", ""))
+                JSONObject().put("title", "Slide ${slides.length() + 1}").put("bullets", JSONArray()).put("notes", notes)
             }
+            if (importedTable != null) slide.put("table", importedTable)
+            slides.put(slide)
         }
         require(slides.length() > 0) { "pptx_slides_not_found" }
         return JSONObject()
@@ -284,22 +288,66 @@ object OfficeBinaryParser {
         val result = ArrayList<String>()
         val paragraph = StringBuilder()
         var inParagraph = false
+        var tableDepth = 0
         val p = parser(xml)
         while (p.eventType != XmlPullParser.END_DOCUMENT) {
             when (p.eventType) {
                 XmlPullParser.START_TAG -> when (localName(p)) {
-                    "p" -> { inParagraph = true; paragraph.setLength(0) }
-                    "t" -> if (inParagraph) paragraph.append(p.nextText())
+                    "tbl" -> tableDepth++
+                    "p" -> if (tableDepth == 0) { inParagraph = true; paragraph.setLength(0) }
+                    "t" -> if (inParagraph && tableDepth == 0) paragraph.append(p.nextText())
                 }
-                XmlPullParser.END_TAG -> if (localName(p) == "p") {
-                    val value = paragraph.toString().trim()
-                    if (value.isNotBlank()) result.add(value)
-                    inParagraph = false
+                XmlPullParser.END_TAG -> when (localName(p)) {
+                    "p" -> if (tableDepth == 0) {
+                        val value = paragraph.toString().trim()
+                        if (value.isNotBlank()) result.add(value)
+                        inParagraph = false
+                    }
+                    "tbl" -> tableDepth = (tableDepth - 1).coerceAtLeast(0)
                 }
             }
             p.next()
         }
         return result
+    }
+
+    private fun extractDrawingTable(xml: String): JSONObject? {
+        if (xml.isBlank()) return null
+        val rows = JSONArray()
+        val row = JSONArray()
+        val cell = StringBuilder()
+        var inTable = false
+        var inRow = false
+        var inCell = false
+        var inParagraph = false
+        val p = parser(xml)
+        while (p.eventType != XmlPullParser.END_DOCUMENT) {
+            when (p.eventType) {
+                XmlPullParser.START_TAG -> when (localName(p)) {
+                    "tbl" -> inTable = true
+                    "tr" -> if (inTable) { inRow = true; while (row.length() > 0) row.remove(row.length() - 1) }
+                    "tc" -> if (inTable) { inCell = true; cell.setLength(0) }
+                    "p" -> if (inCell) inParagraph = true
+                    "t" -> if (inCell && inParagraph) {
+                        if (cell.isNotEmpty()) cell.append("")
+                        cell.append(p.nextText())
+                    }
+                    "br" -> if (inCell && inParagraph) cell.append('\n')
+                }
+                XmlPullParser.END_TAG -> when (localName(p)) {
+                    "p" -> inParagraph = false
+                    "tc" -> if (inCell) { row.put(cell.toString()); inCell = false }
+                    "tr" -> if (inRow) { if (row.length() > 0) rows.put(row.copyArray()); inRow = false }
+                    "tbl" -> inTable = false
+                }
+            }
+            p.next()
+        }
+        if (rows.length() < 1) return null
+        val headers = rows.optJSONArray(0)?.copyArray() ?: JSONArray()
+        val dataRows = JSONArray()
+        for (index in 1 until rows.length()) dataRows.put(rows.optJSONArray(index)?.copyArray() ?: JSONArray())
+        return JSONObject().put("headers", headers).put("rows", dataRows)
     }
 
     private fun parseXlsx(entries: Map<String, String>, fileName: String): JSONObject {
