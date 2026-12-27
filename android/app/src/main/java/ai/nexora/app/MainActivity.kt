@@ -666,6 +666,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
     var downloadMessage by remember { mutableStateOf("") }
     var previewFile by remember { mutableStateOf<java.io.File?>(null) }
     var previewTitle by remember { mutableStateOf("") }
+    var officePreviewOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var versions by remember { mutableStateOf<List<ProjectVersionDto>>(emptyList()) }
     var revisionBrief by remember { mutableStateOf("") }
@@ -1025,6 +1026,19 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                     }
                 }
             }
+            if (project.contentJson != null && project.status == "completed") {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.5f))) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (isRussian) "Просмотр Office-документов" else "Office document preview", color = AccentBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(if (isRussian) "Отдельные вкладки для текста, слайдов, таблиц и листов. Формулы отображаются как сохранены, без пересчёта." else "Dedicated views for text, slides, tables and workbook sheets. Formulas are displayed as stored and are not recalculated.", color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+                            Button(onClick = { officePreviewOpen = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF21152F))) {
+                                Text(if (isRussian) "Открыть Office-просмотр" else "Open Office preview", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
             project.preview?.let { preview ->
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.45f))) {
@@ -1095,6 +1109,14 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
             item {
                 Text(if (isRussian) "Обновить проект" else "Refresh project", color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { openProject(project) }.padding(vertical = 8.dp))
             }
+        }
+        if (officePreviewOpen && selectedProject?.contentJson != null) {
+            OfficePreviewDialog(
+                contentJson = selectedProject!!.contentJson!!,
+                title = selectedProject!!.name,
+                isRussian = isRussian,
+                onDismiss = { officePreviewOpen = false }
+            )
         }
         if (previewFile != null) {
             PdfPreviewDialog(file = previewFile!!, title = previewTitle, isRussian = isRussian, onDismiss = {
