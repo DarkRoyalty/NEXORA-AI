@@ -85,7 +85,7 @@ async def process_and_generate(raw_payload: str) -> None:
         redis_client.hset, f"nexora:job:{job_id}",
         mapping={
             "status": "completed",
-            "message": "Documents generated and stored. Download links expire after one hour.",
+            "message": "Documents generated and stored. Download links are issued on demand and expire after five minutes.",
             "artifacts": json.dumps(artifacts, ensure_ascii=False),
         },
     )
