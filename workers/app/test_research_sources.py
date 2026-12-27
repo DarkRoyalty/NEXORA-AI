@@ -60,7 +60,7 @@ def test_crossref_search_rejects_too_short_query_without_network():
     assert result == []
 
 
-def test_research_sources_are_added_as_editable_office_content():
+def test_research_sources_are_attached_as_metadata_for_style_aware_rendering():
     source = {
         "title": "A verified research title",
         "authors": ["Ada Lovelace"],
@@ -73,10 +73,9 @@ def test_research_sources_are_added_as_editable_office_content():
         "verificationProvider": "Crossref",
     }
     content = {"title": "Research report", "summary": "Summary", "sections": [], "slides": [], "sheets": []}
-    result = attach_research_sources(content, [source], ["DOCX", "PPTX", "XLSX"])
+    result = attach_research_sources(content, [source], ["DOCX", "PPTX", "XLSX"], citation_style="mla")
     assert result["sources"][0]["metadataVerified"] is True
-    assert result["sections"][0]["heading"] == "Verified references"
-    assert "[1] Ada Lovelace (2024)." in result["sections"][0]["body"][0]
-    assert result["slides"][0]["title"] == "References"
-    assert result["sheets"][0]["name"] == "Sources"
-    assert result["sheets"][0]["rows"][1][4] == "10.1234/example"
+    assert result["citationStyle"] == "mla"
+    assert result["sections"] == []
+    assert result["slides"] == []
+    assert result["sheets"] == []
