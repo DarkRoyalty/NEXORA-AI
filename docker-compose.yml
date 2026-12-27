@@ -28,6 +28,27 @@ services:
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-change-me-local}
     ports: ["9000:9000", "9001:9001"]
     volumes: [minio_data:/data]
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      PORT: "8080"
+      REDIS_URL: redis://redis:6379
+    ports: ["8080:8080"]
+    depends_on:
+      redis:
+        condition: service_healthy
+  workers:
+    build:
+      context: workers
+      dockerfile: Dockerfile
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    ports: ["8090:8090"]
+    depends_on:
+      redis:
+        condition: service_healthy
 volumes:
   postgres_data:
   minio_data:
