@@ -49,7 +49,7 @@ private fun consumeRateLimit(
 ): Boolean = redisPool.resource.use { redis ->
     val count = redis.incr(key)
     if (count == 1L) redis.expire(key, windowSeconds)
-    count <= limit
+    RateLimitPolicy.allows(count, limit)
 }
 
 private fun rateLimitKey(scope: String, remoteHost: String): String =
