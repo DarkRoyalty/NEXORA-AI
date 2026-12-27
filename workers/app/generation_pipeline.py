@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from copy import copy
 import tempfile
 import zipfile
 from pathlib import Path
@@ -222,6 +223,7 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                 sheet.freeze_panes = "A2"
                 sheet.auto_filter.ref = sheet.dimensions
                 for cell in sheet[1]:
+                    cell.font = copy(cell.font)
                     cell.font = cell.font.copy(bold=True)
                 for column_cells in sheet.columns:
                     column_letter = column_cells[0].column_letter
@@ -240,6 +242,7 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     cell.fill = PatternFill(fill_type="solid", fgColor=cell_style["fillColor"])
                     if cell_style["numberFormat"] != "General":
                         cell.number_format = cell_style["numberFormat"]
+                    cell.alignment = copy(cell.alignment)
                     cell.alignment = cell.alignment.copy(horizontal=cell_style["alignment"])
                 except (KeyError, ValueError, TypeError):
                     continue
