@@ -1,0 +1,90 @@
+name: Backend Stack CI
+on:
+  push:
+    paths:
+      - "backend/**"
+      - "workers/**"
+      - "docker-compose.yml"
+      - ".env.example"
+      - ".github/workflows/backend-stack.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "workers/**"
+      - "docker-compose.yml"
+      - ".env.example"
+      - ".github/workflows/backend-stack.yml"
+  workflow_dispatch:
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure isolated test environment
+        run: |
+          cat > .env <<'EOF'
+          POSTGRES_DB=nexora
+          POSTGRES_USER=nexora
+          POSTGRES_PASSWORD=Test-Postgres-Password-Only
+          DATABASE_URL=jdbc:postgresql://localhost:5432/nexora
+          DB_USER=nexora
+          DB_PASSWORD=Test-Postgres-Password-Only
+          REDIS_URL=redis://localhost:6379/0
+          S3_ENDPOINT=http://localhost:9000
+          S3_PUBLIC_ENDPOINT=http://localhost:9000
+          S3_BUCKET=nexora-ci
+          S3_ACCESS_KEY=minio
+          S3_SECRET_KEY=Test-MinIO-Password-Only
+          S3_REGION=us-east-1
+          AI_PROVIDER=none
+          AI_BASE_URL=
+          AI_MODEL=
+          AI_API_KEY=
+          INTERNAL_API_TOKEN=ci-internal-token-not-for-production
+          EOF
+      - name: Build and start the full stack
+        run: docker compose up --build -d
+      - name: Wait for API and worker readiness
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/health >/dev/null && curl -fsS http://localhost:8090/health | grep -q '"queue":"ok"'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs --no-color
+          exit 1
+      - name: Verify registration, login, duplicate protection and logout
+        env:
+          TEST_EMAIL: nexora-ci-${{ github.run_id }}@example.test
+          TEST_PASSWORD: Nexora-CI-Password-123!
+        run: |
+          register_code=$(curl -sS -o /tmp/register.json -w "%{http_code}" \
+            -H "Content-Type: application/json" \
+            -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
+            http://localhost:8080/v1/auth/register)
+          test "$register_code" = "201"
+          python -c "import json; d=json.load(open('/tmp/register.json')); assert len(d['accessToken']) == 43 and d['email'] == '$TEST_EMAIL'"
+
+          login_code=$(curl -sS -o /tmp/login.json -w "%{http_code}" \
+            -H "Content-Type: application/json" \
+            -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
+            http://localhost:8080/v1/auth/login)
+          test "$login_code" = "200"
+          token=$(python -c "import json; print(json.load(open('/tmp/login.json'))['accessToken'])")
+
+          duplicate_code=$(curl -sS -o /tmp/duplicate.json -w "%{http_code}" \
+            -H "Content-Type: application/json" \
+            -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
+            http://localhost:8080/v1/auth/register)
+          test "$duplicate_code" = "409"
+
+          logout_code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -X POST -H "Authorization: Bearer $token" \
+            http://localhost:8080/v1/auth/logout)
+          test "$logout_code" = "204"
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
