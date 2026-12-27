@@ -382,7 +382,7 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                 FieldLabel(if (isRussian) "НАЗВАНИЕ ПРОЕКТА" else "PROJECT NAME")
                 OutlinedTextField(
                     value = projectName,
-                    onValueChange = { projectName = it; requestStatus = "" },
+                    onValueChange = { projectName = it; requestStatus = ""; jobId = "" },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(if (isRussian) "Например, Маркетинговая стратегия" else "e.g. Marketing strategy", color = TextMuted) },
                     singleLine = true,
@@ -396,7 +396,7 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                 FieldLabel(if (isRussian) "ОПИШИТЕ ЗАДАЧУ" else "DESCRIBE YOUR TASK")
                 OutlinedTextField(
                     value = prompt,
-                    onValueChange = { prompt = it; requestStatus = "" },
+                    onValueChange = { prompt = it; requestStatus = ""; jobId = "" },
                     modifier = Modifier.fillMaxWidth().height(180.dp),
                     placeholder = {
                         Text(
@@ -432,7 +432,7 @@ private fun CreateProjectScreen(isRussian: Boolean, onBack: () -> Unit) {
                     choices.drop(3).forEach { format ->
                         FormatOption(format, format in formats) {
                             if (format in formats) formats.remove(format) else formats.add(format)
-                            planPrepared = false
+                            requestStatus = ""
                         }
                     }
                 }
