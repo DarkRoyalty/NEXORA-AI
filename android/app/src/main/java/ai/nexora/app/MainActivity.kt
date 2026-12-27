@@ -813,7 +813,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                     }
                 }
             }
-            if (project.preview != null && project.status == "completed") {
+            if (project.preview != null && project.contentJson != null && project.status == "completed") {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.55f))) {
                         Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
