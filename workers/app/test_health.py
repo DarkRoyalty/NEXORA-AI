@@ -749,3 +749,34 @@ def test_edited_project_rejects_duplicate_research_dois():
     with pytest.raises(ValueError, match="duplicate source DOIs"):
         _validate_edited_content(content)
 
+def test_edited_project_rejects_unknown_inline_citation_source():
+    from app.main import _validate_edited_content
+
+    content = {
+        "title": "Research project",
+        "summary": "",
+        "sections": [{"heading": "Evidence", "body": ["Claim {{cite:10.1234/unknown}}"]}],
+        "slides": [],
+        "sheets": [],
+        "tables": [],
+        "sources": [],
+    }
+    with pytest.raises(ValueError, match="unknown source DOI"):
+        _validate_edited_content(content)
+
+
+def test_edited_project_rejects_unknown_citation_style():
+    from app.main import _validate_edited_content
+
+    content = {
+        "title": "Research project",
+        "summary": "",
+        "sections": [],
+        "slides": [],
+        "sheets": [],
+        "tables": [],
+        "citationStyle": "invented",
+    }
+    with pytest.raises(ValueError, match="citation style is invalid"):
+        _validate_edited_content(content)
+
