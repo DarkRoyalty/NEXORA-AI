@@ -19,7 +19,7 @@ AI Office & Document Generation Platform.
 
 ## Run the local API stack
 
-The repository includes a complete local Docker Compose stack: PostgreSQL, Redis, MinIO, the Kotlin API and the Python worker. Authentication works without an AI provider.
+The repository includes a local Docker Compose stack: PostgreSQL, Redis, SeaweedFS (S3-compatible), the Kotlin API and the Python worker. Authentication works without an AI provider.
 
 On Windows, with Docker Desktop running, start PowerShell in the repository and run:
 
