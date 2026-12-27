@@ -40,7 +40,8 @@ data class ProjectJobDto(
     val history: List<GenerationEventDto> = emptyList(),
     val rootProjectId: String = id,
     val versionNumber: Int = 1,
-    val sourceVersionId: String? = null
+    val sourceVersionId: String? = null,
+    val contentJson: String? = null
 )
 
 data class AuthSessionDto(
@@ -92,6 +93,15 @@ object ProjectApi {
     suspend fun createVersion(rootProjectId: String, description: String, formats: List<String>): ProjectJobDto =
         withContext(Dispatchers.IO) {
             val payload = JSONObject().put("description", description).put("formats", JSONArray(formats))
+            parseProject(requestText("/v1/projects/$rootProjectId/versions", "POST", payload.toString(), authenticated = true))
+        }
+
+    suspend fun createEditedVersion(rootProjectId: String, description: String, formats: List<String>, contentJson: String): ProjectJobDto =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject()
+                .put("description", description)
+                .put("formats", JSONArray(formats))
+                .put("editedContent", JSONObject(contentJson))
             parseProject(requestText("/v1/projects/$rootProjectId/versions", "POST", payload.toString(), authenticated = true))
         }
 
@@ -196,7 +206,8 @@ object ProjectApi {
             history = history,
             rootProjectId = json.optString("rootProjectId", json.optString("id")),
             versionNumber = json.optInt("versionNumber", 1),
-            sourceVersionId = json.optString("sourceVersionId").takeIf { it.isNotBlank() }
+            sourceVersionId = json.optString("sourceVersionId").takeIf { it.isNotBlank() },
+            contentJson = json.optJSONObject("content")?.toString()
         )
     }
 
