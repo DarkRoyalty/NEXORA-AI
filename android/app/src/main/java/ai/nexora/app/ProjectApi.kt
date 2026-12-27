@@ -8,6 +8,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class ArtifactDto(val name: String)
+data class ProjectVersionDto(
+    val id: String,
+    val versionNumber: Int,
+    val status: String,
+    val message: String,
+    val createdAt: String,
+    val isCurrent: Boolean
+)
 
 data class GenerationEventDto(val status: String, val message: String, val createdAt: String)
 data class PreviewSectionDto(val heading: String, val body: List<String>)
@@ -29,7 +37,10 @@ data class ProjectJobDto(
     val artifacts: List<ArtifactDto> = emptyList(),
     val createdAt: String = "",
     val preview: ProjectPreviewDto? = null,
-    val history: List<GenerationEventDto> = emptyList()
+    val history: List<GenerationEventDto> = emptyList(),
+    val rootProjectId: String = id,
+    val versionNumber: Int = 1,
+    val sourceVersionId: String? = null
 )
 
 data class AuthSessionDto(
@@ -78,6 +89,31 @@ object ProjectApi {
         }
     }
 
+    suspend fun createVersion(rootProjectId: String, description: String, formats: List<String>): ProjectJobDto =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().put("description", description).put("formats", JSONArray(formats))
+            parseProject(requestText("/v1/projects/$rootProjectId/versions", "POST", payload.toString(), authenticated = true))
+        }
+
+    suspend fun listVersions(rootProjectId: String): List<ProjectVersionDto> = withContext(Dispatchers.IO) {
+        val response = JSONArray(requestText("/v1/projects/$rootProjectId/versions", "GET", null, authenticated = true))
+        (0 until response.length()).mapNotNull { index ->
+            response.optJSONObject(index)?.let { item ->
+                ProjectVersionDto(
+                    id = item.optString("id"),
+                    versionNumber = item.optInt("versionNumber", 1),
+                    status = item.optString("status"),
+                    message = item.optString("message"),
+                    createdAt = item.optString("createdAt"),
+                    isCurrent = item.optBoolean("isCurrent")
+                )
+            }
+        }
+    }
+
+    suspend fun activateVersion(rootProjectId: String, versionId: String) = withContext(Dispatchers.IO) {
+        requestText("/v1/projects/$rootProjectId/versions/$versionId/activate", "POST", null, authenticated = true)
+    }
     suspend fun getArtifactDownloadUrl(projectId: String, artifactIndex: Int): String = withContext(Dispatchers.IO) {
         val response = JSONObject(
             requestText("/v1/projects/$projectId/artifacts/$artifactIndex/download-url", "GET", null, authenticated = true)
@@ -157,7 +193,10 @@ object ProjectApi {
             } ?: emptyList(),
             createdAt = json.optString("createdAt"),
             preview = preview,
-            history = history
+            history = history,
+            rootProjectId = json.optString("rootProjectId", json.optString("id")),
+            versionNumber = json.optInt("versionNumber", 1),
+            sourceVersionId = json.optString("sourceVersionId").takeIf { it.isNotBlank() }
         )
     }
 
