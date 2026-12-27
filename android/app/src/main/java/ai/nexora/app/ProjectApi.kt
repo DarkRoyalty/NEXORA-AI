@@ -6,6 +6,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.File
+import java.io.FileOutputStream
 
 data class ArtifactDto(val name: String)
 data class ProjectVersionDto(
@@ -130,6 +132,45 @@ object ProjectApi {
         )
         response.getString("downloadUrl")
     }
+
+    suspend fun downloadArtifact(projectId: String, artifactIndex: Int, cacheDir: File): File =
+        withContext(Dispatchers.IO) {
+            val signedUrl = getArtifactDownloadUrl(projectId, artifactIndex)
+            val connection = (URL(signedUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15000
+                readTimeout = 30000
+                instanceFollowRedirects = true
+            }
+            try {
+                val code = connection.responseCode
+                if (code !in 200..299) throw IllegalStateException("artifact_download_failed")
+                val declaredLength = connection.contentLengthLong
+                if (declaredLength > 100L * 1024L * 1024L) throw IllegalStateException("artifact_too_large")
+                val target = File.createTempFile("nexora-preview-", ".bin", cacheDir)
+                try {
+                    connection.inputStream.use { input ->
+                        FileOutputStream(target).use { output ->
+                            val buffer = ByteArray(8192)
+                            var total = 0L
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                if (total > 100L * 1024L * 1024L) throw IllegalStateException("artifact_too_large")
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    target
+                } catch (error: Exception) {
+                    target.delete()
+                    throw error
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
 
     private suspend fun authenticate(path: String, email: String, password: String): AuthSessionDto =
         withContext(Dispatchers.IO) {
