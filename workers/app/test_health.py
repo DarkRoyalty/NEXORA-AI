@@ -411,6 +411,26 @@ def test_office_editor_rejects_workbook_charts_without_real_data():
             worker_main.process_project_message(json.dumps(payload))
 
 
+def test_office_editor_rejects_invalid_rich_text_fragments():
+    cases = [
+        ({"sections": [{"heading": "Body", "body": ["Text"], "bodyRuns": [[{"text": "Bad", "fontSize": 49}]]}]}, "rich text font size"),
+        ({"sections": [{"heading": "Body", "body": ["Text"], "bodyRuns": [[{"text": "Bad", "textColor": "GGGGGG"}]]}]}, "rich text color"),
+        ({"sections": [{"heading": "Body", "body": ["Text"], "bodyRuns": [[{"text": "Bad", "bold": "yes"}]]}]}, "rich text bold"),
+        ({"sections": [{"heading": "Body", "body": ["Text"], "bodyRuns": [[{"text": "x"} for _ in range(51)]]}]}, "rich text fragments"),
+    ]
+    for changed, message in cases:
+        edited_content = {"title": "Formatting", "summary": "Test", "sections": [], "slides": []}
+        edited_content.update(changed)
+        payload = {
+            "id": "rich-text-invalid",
+            "description": "Reject invalid rich text",
+            "formats": ["DOCX"],
+            "editedContent": edited_content,
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
+
+
 def test_office_editor_rejects_invalid_rich_text_formatting():
     cases = [
         (
