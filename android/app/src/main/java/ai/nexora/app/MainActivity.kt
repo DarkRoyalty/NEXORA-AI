@@ -44,6 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +75,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NexoraApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var session by remember { mutableStateOf(SessionStore.load(context)) }
+    LaunchedEffect(session?.accessToken) {
+        ProjectApi.setAccessToken(session?.accessToken)
+    }
     var isRussian by rememberSaveable {
         mutableStateOf(Locale.getDefault().language.lowercase() !in listOf("en"))
     }
@@ -78,44 +89,73 @@ private fun NexoraApp() {
 
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = Canvas) {
-            Scaffold(
-                containerColor = Canvas,
-                bottomBar = {
-                    if (!creatingProject) {
-                        BottomNavigation(
-                            selected = selectedTab,
-                            isRussian = isRussian,
-                            onSelect = { selectedTab = it }
+            if (session == null) {
+                AuthScreen(
+                    isRussian = isRussian,
+                    onLanguage = { isRussian = !isRussian },
+                    onAuthenticated = { authenticated ->
+                        val stored = StoredSession(
+                            accessToken = authenticated.accessToken,
+                            userId = authenticated.userId,
+                            email = authenticated.email
                         )
+                        SessionStore.save(context, stored)
+                        ProjectApi.setAccessToken(stored.accessToken)
+                        session = stored
                     }
-                }
-            ) { padding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xFF21152F), Canvas, Canvas),
-                                endY = 1000f
-                            )
-                        )
-                        .padding(padding)
-                ) {
-                    if (creatingProject) {
-                        CreateProjectScreen(
-                            isRussian = isRussian,
-                            onBack = { creatingProject = false }
-                        )
-                    } else {
-                        when (selectedTab) {
-                            0 -> HomeScreen(
+                )
+            } else {
+                Scaffold(
+                    containerColor = Canvas,
+                    bottomBar = {
+                        if (!creatingProject) {
+                            BottomNavigation(
+                                selected = selectedTab,
                                 isRussian = isRussian,
-                                onCreate = { creatingProject = true },
-                                onLanguage = { isRussian = !isRussian }
+                                onSelect = { selectedTab = it }
                             )
-                            1 -> ProjectsScreen(isRussian)
-                            2 -> TemplatesScreen(isRussian) { creatingProject = true }
-                            else -> ProfileScreen(isRussian, onLanguage = { isRussian = !isRussian })
+                        }
+                    }
+                ) { padding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF21152F), Canvas, Canvas),
+                                    endY = 1000f
+                                )
+                            )
+                            .padding(padding)
+                    ) {
+                        if (creatingProject) {
+                            CreateProjectScreen(
+                                isRussian = isRussian,
+                                onBack = { creatingProject = false }
+                            )
+                        } else {
+                            when (selectedTab) {
+                                0 -> HomeScreen(
+                                    isRussian = isRussian,
+                                    onCreate = { creatingProject = true },
+                                    onLanguage = { isRussian = !isRussian }
+                                )
+                                1 -> ProjectsScreen(isRussian)
+                                2 -> TemplatesScreen(isRussian) { creatingProject = true }
+                                else -> ProfileScreen(
+                                    isRussian = isRussian,
+                                    userEmail = session!!.email,
+                                    onLanguage = { isRussian = !isRussian },
+                                    onLogout = {
+                                        scope.launch {
+                                            runCatching { ProjectApi.logout() }
+                                            SessionStore.clear(context)
+                                            ProjectApi.setAccessToken(null)
+                                            session = null
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
