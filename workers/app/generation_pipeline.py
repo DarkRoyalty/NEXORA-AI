@@ -136,10 +136,11 @@ def _image_payload_bytes(data_uri: str, crop: bool = False) -> bytes:
                 raise ValueError("Office image dimensions or format are not supported")
             source.load()
             image = ImageOps.exif_transpose(source)
+            resampling = getattr(Image, "Resampling", Image).LANCZOS
             if crop:
-                image = ImageOps.fit(image, (1600, 900), method=Image.Resampling.LANCZOS)
+                image = ImageOps.fit(image, (1600, 900), method=resampling)
             else:
-                image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+                image.thumbnail((1800, 1800), resampling)
             output = io.BytesIO()
             if image.mode not in ("RGB", "RGBA"):
                 image = image.convert("RGB")
@@ -370,10 +371,11 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     "center": WD_ALIGN_PARAGRAPH.CENTER,
                     "right": WD_ALIGN_PARAGRAPH.RIGHT,
                 }[image_spec["alignment"]]
-                image_paragraph.add_run().add_picture(
+                inline_image = image_paragraph.add_run().add_picture(
                     io.BytesIO(_image_payload_bytes(image_spec["data"], image_spec["crop"])),
                     width=DocxInches(image_spec["width"]),
                 )
+                inline_image._inline.docPr.set("descr", image_spec["alt"])
         for table_data in data["tables"]:
             doc.add_heading(table_data["name"], level=2)
             matrix = ([table_data["headers"]] if table_data["headers"] else []) + table_data["rows"]
@@ -467,10 +469,11 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     image_left = Inches(max(0.5, (13.333 - image_width) / 2))
                 else:
                     image_left = Inches(max(8.7, 12.5 - image_width))
-                slide.shapes.add_picture(
+                picture = slide.shapes.add_picture(
                     io.BytesIO(_image_payload_bytes(image_spec["data"], image_spec["crop"])),
                     image_left, Inches(2.0), width=Inches(image_width),
                 )
+                picture._element._nvPicPr.cNvPr.set("descr", image_spec["alt"])
             slide_table = item["table"]
             if slide_table["headers"]:
                 table_rows = [slide_table["headers"]] + slide_table["rows"]
