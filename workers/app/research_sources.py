@@ -1,4 +1,4 @@
-""""Verified scholarly metadata lookup using the Crossref public REST API."""
+"""Verified scholarly metadata lookup using the Crossref public REST API."""
 from __future__ import annotations
 
 import os
@@ -23,7 +23,7 @@ def _year(item: dict[str, Any]) -> str:
 
 def _authors(item: dict[str, Any]) -> list[str]:
     result = []
-    for author in item.get("author", [])[:8]:
+    raw_authors = item.get("author", [])\n    for author in (raw_authors[:8] if isinstance(raw_authors, list) else []):
         if not isinstance(author, dict):
             continue
         name = " ".join(
@@ -39,7 +39,7 @@ def _normalise_item(item: object) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
     doi = str(item.get("DOI") or "").strip().lower()
-    if not re.fullmatch(r"10\\.\\d{4,9}/[^\\s]+", doi):
+    if not re.fullmatch(r"10\.\d{4,9}/[^\s]+", doi):
         return None
     title_value = item.get("title", [])
     title = str(title_value[0]).strip() if isinstance(title_value, list) and title_value else ""
