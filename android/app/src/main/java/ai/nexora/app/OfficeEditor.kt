@@ -1,0 +1,289 @@
+package ai.nexora.app
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Dialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val EditorBackground = Color(0xFF171320)
+private val EditorPanel = Color(0xFF241D30)
+private val EditorText = Color(0xFFF7F2FF)
+private val EditorMuted = Color(0xFFB4A9C1)
+private val EditorAccent = Color(0xFFD1B5FF)
+
+@Composable
+fun OfficeEditorDialog(
+    contentJson: String,
+    isRussian: Boolean,
+    saving: Boolean,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var draft by remember(contentJson) {
+        mutableStateOf(runCatching { JSONObject(contentJson).toString() }.getOrElse { JSONObject().put("title", "Document").put("summary", "").put("sections", JSONArray()).put("slides", JSONArray()).put("tables", JSONArray()).put("sheets", JSONArray()).toString() })
+    }
+    var tab by remember(contentJson) { mutableStateOf("document") }
+    val content = remember(draft) { runCatching { JSONObject(draft) }.getOrElse { JSONObject() } }
+    val sections = content.optJSONArray("sections") ?: JSONArray()
+    val slides = content.optJSONArray("slides") ?: JSONArray()
+    val tables = content.optJSONArray("tables") ?: JSONArray()
+    val sheets = content.optJSONArray("sheets") ?: JSONArray()
+    val tabs = listOf("document", "slides", "tables", "sheets", "style")
+    fun mutate(block: (JSONObject) -> Unit) {
+        val updated = JSONObject(draft)
+        block(updated)
+        draft = updated.toString()
+    }
+    fun replaceArray(key: String, array: JSONArray) = mutate { it.put(key, array) }
+    fun updateObjectArray(key: String, index: Int, block: (JSONObject) -> Unit) {
+        val array = (JSONObject(draft).optJSONArray(key) ?: JSONArray())
+        val old = array.optJSONObject(index) ?: JSONObject()
+        val updatedObject = JSONObject(old.toString())
+        block(updatedObject)
+        val rebuilt = JSONArray()
+        for (i in 0 until array.length()) rebuilt.put(if (i == index) updatedObject else array.opt(i))
+        mutate { it.put(key, rebuilt) }
+    }
+    fun removeObject(key: String, index: Int) {
+        val array = JSONObject(draft).optJSONArray(key) ?: JSONArray()
+        val rebuilt = JSONArray()
+        for (i in 0 until array.length()) if (i != index) rebuilt.put(array.opt(i))
+        replaceArray(key, rebuilt)
+    }
+    fun addObject(key: String, value: JSONObject) {
+        val array = JSONObject(draft).optJSONArray(key) ?: JSONArray()
+        array.put(value)
+        replaceArray(key, array)
+    }
+    fun text(key: String, value: String) = mutate { it.put(key, value) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(740.dp),
+            color = EditorBackground,
+            shape = RoundedCornerShape(22.dp)
+        ) {
+            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (isRussian) "NEXORA · Office Editor" else "NEXORA · Office Editor", color = EditorAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(if (isRussian) "Структурное редактирование" else "Structured editing", color = EditorText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(if (isRussian) "Закрыть" else "Close", color = EditorAccent, modifier = Modifier.clickableEditor { onDismiss() }.padding(7.dp), fontSize = 11.sp)
+                }
+                Text(if (isRussian) "Редактируется копия содержимого. Сохранение создаст новую версию, исходный файл останется неизменным." else "You are editing a working copy. Saving creates a new version and leaves the original artifact unchanged.", color = EditorMuted, fontSize = 10.sp, lineHeight = 14.sp)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    tabs.forEach { key ->
+                        val label = when (key) {
+                            "document" -> if (isRussian) "Документ" else "Document"
+                            "slides" -> if (isRussian) "Слайды" else "Slides"
+                            "tables" -> if (isRussian) "Таблицы" else "Tables"
+                            "sheets" -> if (isRussian) "Excel" else "Workbook"
+                            else -> if (isRussian) "Стиль" else "Style"
+                        }
+                        Button(onClick = { tab = key }, colors = ButtonDefaults.buttonColors(containerColor = if (tab == key) EditorAccent else EditorPanel, contentColor = if (tab == key) Color(0xFF21152F) else EditorText), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
+                            Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when (tab) {
+                        "document" -> {
+                            EditorField(if (isRussian) "Название" else "Title", content.optString("title"), { text("title", it) })
+                            EditorField(if (isRussian) "Краткое описание" else "Summary", content.optString("summary"), { text("summary", it) }, height = 90)
+                            sections.forEachIndexed { index, sectionValue ->
+                                val section = sections.optJSONObject(index) ?: JSONObject()
+                                EditorCard {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (isRussian) "Раздел ${index + 1}" else "Section ${index + 1}", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("sections", index) }
+                                    }
+                                    EditorField(if (isRussian) "Заголовок раздела" else "Section heading", section.optString("heading"), { value -> updateObjectArray("sections", index) { it.put("heading", value) } })
+                                    val body = section.optJSONArray("body") ?: JSONArray()
+                                    EditorField(if (isRussian) "Абзацы (пустая строка — новый абзац)" else "Paragraphs (blank line starts a new paragraph)", (0 until body.length()).joinToString("\n\n") { body.optString(it) }, { value ->
+                                        val paragraphs = JSONArray()
+                                        value.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }.forEach { paragraphs.put(it.trim()) }
+                                        updateObjectArray("sections", index) { it.put("body", paragraphs) }
+                                    }, height = 170)
+                                }
+                            }
+                            EditorAction(if (isRussian) "+ Добавить раздел" else "+ Add section") { addObject("sections", JSONObject().put("heading", if (isRussian) "Новый раздел" else "New section").put("body", JSONArray())) }
+                        }
+                        "slides" -> {
+                            slides.forEachIndexed { index, slideValue ->
+                                val slide = slides.optJSONObject(index) ?: JSONObject()
+                                EditorCard {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (isRussian) "Слайд ${index + 1}" else "Slide ${index + 1}", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("slides", index) }
+                                    }
+                                    EditorField(if (isRussian) "Заголовок" else "Title", slide.optString("title"), { value -> updateObjectArray("slides", index) { it.put("title", value) } })
+                                    val bullets = slide.optJSONArray("bullets") ?: JSONArray()
+                                    EditorField(if (isRussian) "Тезисы — по одному на строку" else "Bullet points — one per line", (0 until bullets.length()).joinToString("\n") { bullets.optString(it) }, { value ->
+                                        val list = JSONArray()
+                                        value.lines().filter { it.isNotBlank() }.take(12).forEach { list.put(it.trim()) }
+                                        updateObjectArray("slides", index) { it.put("bullets", list) }
+                                    }, height = 130)
+                                    EditorField(if (isRussian) "Заметки докладчика" else "Speaker notes", slide.optString("notes"), { value -> updateObjectArray("slides", index) { it.put("notes", value) } }, height = 100)
+                                }
+                            }
+                            EditorAction(if (isRussian) "+ Добавить слайд" else "+ Add slide") { addObject("slides", JSONObject().put("title", if (isRussian) "Новый слайд" else "New slide").put("bullets", JSONArray()).put("notes", "")) }
+                        }
+                        "tables" -> {
+                            tables.forEachIndexed { index, tableValue ->
+                                val table = tables.optJSONObject(index) ?: JSONObject()
+                                EditorCard {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (isRussian) "Таблица ${index + 1}" else "Table ${index + 1}", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("tables", index) }
+                                    }
+                                    EditorField(if (isRussian) "Название таблицы" else "Table name", table.optString("name"), { value -> updateObjectArray("tables", index) { it.put("name", value) } })
+                                    val headers = table.optJSONArray("headers") ?: JSONArray()
+                                    EditorField(if (isRussian) "Заголовки столбцов — через Tab" else "Column headers — separated by Tab", (0 until headers.length()).joinToString("\t") { headers.optString(it) }, { value ->
+                                        val list = JSONArray()
+                                        value.split('\t').take(16).forEach { list.put(it) }
+                                        updateObjectArray("tables", index) { it.put("headers", list) }
+                                    })
+                                    val rows = table.optJSONArray("rows") ?: JSONArray()
+                                    EditorField(if (isRussian) "Строки — одна строка на запись, ячейки через Tab" else "Rows — one record per line, cells separated by Tab", (0 until rows.length()).joinToString("\n") { rowIndex ->
+                                        val row = rows.optJSONArray(rowIndex) ?: JSONArray()
+                                        (0 until row.length()).joinToString("\t") { row.optString(it) }
+                                    }, { value ->
+                                        val list = JSONArray()
+                                        value.lines().filter { it.isNotBlank() }.take(100).forEach { line ->
+                                            val row = JSONArray()
+                                            line.split('\t').take(16).forEach { row.put(it) }
+                                            list.put(row)
+                                        }
+                                        updateObjectArray("tables", index) { it.put("rows", list) }
+                                    }, height = 160)
+                                }
+                            }
+                            EditorAction(if (isRussian) "+ Добавить таблицу" else "+ Add table") { addObject("tables", JSONObject().put("name", "Table ${tables.length() + 1}").put("headers", JSONArray()).put("rows", JSONArray())) }
+                        }
+                        "sheets" -> {
+                            sheets.forEachIndexed { index, sheetValue ->
+                                val sheet = sheets.optJSONObject(index) ?: JSONObject()
+                                EditorCard {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (isRussian) "Лист ${index + 1}" else "Sheet ${index + 1}", color = EditorAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        EditorAction(if (isRussian) "Удалить" else "Remove") { removeObject("sheets", index) }
+                                    }
+                                    EditorField(if (isRussian) "Имя листа" else "Sheet name", sheet.optString("name"), { value -> updateObjectArray("sheets", index) { it.put("name", value.take(31)) } })
+                                    val rows = sheet.optJSONArray("rows") ?: JSONArray()
+                                    EditorField(if (isRussian) "Сетка ячеек — Tab между ячейками, новая строка для следующей строки" else "Cell grid — Tab between cells, new line for each row", (0 until rows.length()).joinToString("\n") { rowIndex ->
+                                        val row = rows.optJSONArray(rowIndex) ?: JSONArray()
+                                        (0 until row.length()).joinToString("\t") { row.optString(it) }
+                                    }, { value ->
+                                        val list = JSONArray()
+                                        value.lines().take(500).forEach { line ->
+                                            val row = JSONArray()
+                                            line.split('\t').take(60).forEach { row.put(it) }
+                                            list.put(row)
+                                        }
+                                        updateObjectArray("sheets", index) { it.put("rows", list) }
+                                    }, height = 220)
+                                    Text(if (isRussian) "Формулы, начинающиеся с =, сохраняются в ячейках. Их пересчёт выполняется в Excel." else "Formulas beginning with = are preserved in cells. Excel performs formula calculation.", color = EditorMuted, fontSize = 9.sp)
+                                }
+                            }
+                            EditorAction(if (isRussian) "+ Добавить лист" else "+ Add sheet") { addObject("sheets", JSONObject().put("name", "Sheet ${sheets.length() + 1}").put("rows", JSONArray())) }
+                        }
+                        else -> {
+                            val style = content.optJSONObject("style") ?: JSONObject()
+                            var bold = style.optBoolean("bold", false)
+                            var italic = style.optBoolean("italic", false)
+                            var fontSize by remember(draft) { mutableStateOf(style.optInt("fontSize", 11).coerceIn(9, 18)) }
+                            Text(if (isRussian) "Базовое форматирование документа" else "Document base formatting", color = EditorText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { mutate { root -> val s = root.optJSONObject("style") ?: JSONObject(); s.put("bold", !bold); root.put("style", s) } }, colors = ButtonDefaults.buttonColors(containerColor = if (bold) EditorAccent else EditorPanel, contentColor = if (bold) Color(0xFF21152F) else EditorText)) { Text("B", fontWeight = FontWeight.Bold) }
+                                Button(onClick = { mutate { root -> val s = root.optJSONObject("style") ?: JSONObject(); s.put("italic", !italic); root.put("style", s) } }, colors = ButtonDefaults.buttonColors(containerColor = if (italic) EditorAccent else EditorPanel, contentColor = if (italic) Color(0xFF21152F) else EditorText)) { Text("I") }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                EditorAction("−") { fontSize = (fontSize - 1).coerceAtLeast(9); mutate { root -> val s = root.optJSONObject("style") ?: JSONObject(); s.put("fontSize", fontSize); root.put("style", s) } }
+                                Text(if (isRussian) "Размер: $fontSize" else "Font size: $fontSize", color = EditorText, fontSize = 12.sp)
+                                EditorAction("+") { fontSize = (fontSize + 1).coerceAtMost(18); mutate { root -> val s = root.optJSONObject("style") ?: JSONObject(); s.put("fontSize", fontSize); root.put("style", s) } }
+                            }
+                            Text(if (isRussian) "Это базовые параметры стиля, а не точное форматирование каждого фрагмента." else "These are base style settings, not per-run rich-text formatting.", color = EditorMuted, fontSize = 10.sp)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onDismiss, enabled = !saving, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = EditorPanel, contentColor = EditorText)) { Text(if (isRussian) "Отмена" else "Cancel") }
+                    Button(onClick = { onSave(draft) }, enabled = !saving && content.optString("title").isNotBlank(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = EditorAccent, contentColor = Color(0xFF21152F))) {
+                        Text(if (saving) { if (isRussian) "Сохраняем…" else "Saving…" } else { if (isRussian) "Сохранить версию" else "Save version" }, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorField(label: String, value: String, onChange: (String) -> Unit, height: Int = 58) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth().height(height.dp),
+        label = { Text(label, fontSize = 10.sp) },
+        shape = RoundedCornerShape(11.dp),
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedTextColor = EditorText,
+            unfocusedTextColor = EditorText,
+            focusedBorderColor = EditorAccent,
+            unfocusedBorderColor = EditorMuted.copy(alpha = 0.4f),
+            focusedLabelColor = EditorAccent,
+            unfocusedLabelColor = EditorMuted,
+            cursorColor = EditorAccent
+        ),
+        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, lineHeight = 16.sp)
+    )
+}
+
+@Composable
+private fun EditorCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = EditorPanel), shape = RoundedCornerShape(13.dp)) {
+        ColumnEditor(content)
+    }
+}
+
+@Composable
+private fun ColumnEditor(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+@Composable
+private fun EditorAction(label: String, onClick: () -> Unit) {
+    Text(label, color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickableEditor(onClick).padding(5.dp))
+}
+
+private fun Modifier.clickableEditor(onClick: () -> Unit): Modifier =
+    this.then(androidx.compose.foundation.clickable(onClick = onClick))
