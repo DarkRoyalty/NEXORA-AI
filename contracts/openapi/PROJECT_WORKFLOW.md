@@ -1,8 +1,54 @@
-# NEXORA API — initial project workflow
+# NEXORA API — account and project workflow
 
-Base path: `/v1`.
+Base path: `/v1`. JSON requests and responses use UTF-8. All project endpoints require HTTPS outside local development.
 
-## POST /projects
+## Authentication
+
+### POST /auth/register
+
+Creates an account and a 30-day bearer session.
+
+Request JSON:
+
+```json
+{
+  "email": "person@example.com",
+  "password": "a-long-unique-password"
+}
+```
+
+Password policy: at least 12 characters and no more than 72 UTF-8 bytes (BCrypt compatibility). Email addresses are trimmed and lowercased before storage.
+
+Returns HTTP 201:
+
+```json
+{
+  "accessToken": "opaque-session-token",
+  "userId": "uuid",
+  "email": "person@example.com",
+  "expiresIn": 2592000
+}
+```
+
+Duplicate email returns HTTP 409. Invalid registration input returns HTTP 400. Registration is rate limited.
+
+### POST /auth/login
+
+Accepts the same `email` and `password` shape. Returns the same session response on success. Invalid credentials return HTTP 401 without revealing whether the email exists. Login is rate limited.
+
+### POST /auth/logout
+
+Requires `Authorization: Bearer <accessToken>`. Revokes the presented session. Returns HTTP 204.
+
+Session tokens are random opaque values. Only SHA-256 token hashes are persisted in PostgreSQL. Passwords are stored as BCrypt hashes; plaintext passwords and session tokens are not stored.
+
+## Project endpoints
+
+All project endpoints require:
+
+`Authorization: Bearer <accessToken>`
+
+### POST /projects
 
 Accepts a project brief and enqueues it for processing.
 
@@ -11,7 +57,7 @@ Request JSON:
 ```json
 {
   "name": "Market research",
-  "description": "Prepare a market research report for ...",
+  "description": "Prepare a market research report for a small business.",
   "formats": ["DOCX", "PDF"]
 }
 ```
@@ -21,15 +67,24 @@ Validation:
 - `description`: 10–12,000 characters.
 - `formats`: one or more of DOCX, PPTX, XLSX, PDF, ZIP.
 
-Returns HTTP 202 with a project job object containing `id`, `status`, `message`, selected formats and creation timestamp.
+Returns HTTP 202 with a project job object containing `id`, `status`, `message`, selected formats and creation timestamp. The authenticated account ID is persisted as the project owner and included in the internal worker queue payload, not exposed as a client-controlled field.
 
-## GET /projects/{id}
+### GET /projects/{id}
 
-Returns the latest state of the job. Current states:
-- `queued`: accepted by the API and placed in Redis.
-- `awaiting_provider`: worker validated the request; an AI provider is not configured yet.
-- `failed`: worker could not validate/process the request.
+Returns the latest state of the job only when the authenticated account owns it. An unknown project and a project belonging to another account both return HTTP 404. Invalid UUIDs return HTTP 400.
 
-## Operational notes
+Current states include `queued`, `awaiting_provider`, `generating_content`, `creating_files`, `completed` and `failed`. Completed jobs may include artifact names and time-limited signed download URLs.
 
-Redis stores job metadata and the queue. The API does not expose provider keys to Android. This initial workflow does not claim that files have been generated: connecting an AI provider, generation stages, artifact storage and download URLs is a later block.
+## Rate limits
+
+Current development limits per direct client connection address:
+- Registration: 5 requests/minute.
+- Login: 10 requests/minute.
+- Project creation: 10 requests/minute.
+- Project status reads: 120 requests/minute.
+
+Exceeding a limit returns HTTP 429 and `Retry-After: 60`. If Redis is unavailable, rate-limited operations fail closed.
+
+## Operational and security notes
+
+PostgreSQL stores account and session records. Redis stores project job metadata and the worker queue. The API does not expose provider keys to Android. The current authentication implementation is a development baseline: email verification, password reset, refresh-token rotation, durable project records, account quotas, billing, and authenticated artifact download authorization remain future work.
