@@ -1128,6 +1128,7 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                 Text(if (isRussian) "Обновить проект" else "Refresh project", color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { openProject(project) }.padding(vertical = 8.dp))
             }
         }
+        // Office binary artifacts are parsed off the UI thread by the bounded OOXML reader.
         if (officePreviewOpen && officePreviewContent != null) {
             OfficePreviewDialog(
                 contentJson = officePreviewContent!!,
