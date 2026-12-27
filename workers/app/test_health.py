@@ -574,3 +574,29 @@ def test_office_editor_validates_image_attachments_and_limits():
     }
     with pytest.raises(ValueError, match="too many images"):
         worker_main.process_project_message(json.dumps(too_many))
+
+
+
+def test_office_editor_validates_freeform_slide_elements():
+    base = {
+        "title": "Slide layers", "summary": "Editable objects",
+        "slides": [{"title": "Canvas", "bullets": [], "elements": [
+            {"type": "text", "text": "Callout", "x": 1.0, "y": 1.0, "width": 3.0, "height": 1.0, "fill": "B88CFF", "textColor": "24202A", "fontSize": 24, "bold": True, "alignment": "center"},
+            {"type": "rectangle", "x": 5.0, "y": 1.0, "width": 2.0, "height": 1.0},
+        ]}],
+    }
+    assert worker_main._validate_edited_content(base)["title"] == "Slide layers"
+    invalid = [
+        ({"type": "video"}, "element type"),
+        ({"type": "text", "x": -1.0}, "position"),
+        ({"type": "rectangle", "width": 0.1}, "dimensions"),
+        ({"type": "ellipse", "fill": "GGGGGG"}, "fill"),
+        ({"type": "line", "bold": "yes"}, "bold"),
+    ]
+    for element, message in invalid:
+        payload = {"title": "Invalid layer", "summary": "Test", "slides": [{"title": "Canvas", "bullets": [], "elements": [element]}]}
+        with pytest.raises(ValueError, match=message):
+            worker_main._validate_edited_content(payload)
+    too_many = {"title": "Too many layers", "summary": "Test", "slides": [{"title": "Canvas", "bullets": [], "elements": [{"type": "text"}] * 41}]}
+    with pytest.raises(ValueError, match="layer limit"):
+        worker_main._validate_edited_content(too_many)
