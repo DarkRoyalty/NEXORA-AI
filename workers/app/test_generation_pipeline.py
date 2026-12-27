@@ -270,7 +270,7 @@ def test_embeds_uploaded_images_in_docx_and_pptx(tmp_path: Path):
             "image": {"data": image, "alt": "Slide reference", "width": 3.4, "alignment": "right"},
         }],
     }
-    generate_artifacts(content=content, formats=["DOCX", "PPTX"], project_name="Visual report", output_dir=tmp_path)
+    generate_artifacts(content=content, formats=["DOCX", "PPTX", "PDF"], project_name="Visual report", output_dir=tmp_path)
     document = Document(tmp_path / "Visual-report.docx")
     assert len(document.inline_shapes) == 1
     assert round(document.inline_shapes[0].width.inches, 1) == 3.2
@@ -279,3 +279,6 @@ def test_embeds_uploaded_images_in_docx_and_pptx(tmp_path: Path):
     pictures = [shape for shape in slide.shapes if shape.shape_type == 13]
     assert len(pictures) == 1
     assert round(pictures[0].width.inches, 1) == 3.4
+    assert pictures[0]._element._nvPicPr.cNvPr.get("descr") == "Slide reference"
+    pdf_bytes = (tmp_path / "Visual-report.pdf").read_bytes()
+    assert b"/Subtype /Image" in pdf_bytes
