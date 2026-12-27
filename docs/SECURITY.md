@@ -39,7 +39,9 @@
 - Sessions expire after 30 days and can be revoked using the logout endpoint.
 - Registration and login have separate Redis-backed per-client rate limits.
 - Project creation requires a valid bearer session and persists the account owner ID with the Redis job metadata and queue payload.
-- Project list, detail and artifact URL routes verify the authenticated account against the stored project owner ID. Non-owned and unknown projects both return 404.
+- Project list, detail, version creation, version history, version activation and artifact URL routes verify the authenticated account against the stored project owner ID.
+- Each generation is stored under a distinct job/version ID. Restoring a version only updates the owner-checked active pointer; it does not mutate prior artifact records.
+- The worker advances the active version pointer only after successful artifact upload. A Redis Lua compare-and-set prevents an older, slower generation from overwriting a newer completed version. Non-owned and unknown projects both return 404.
 - Project responses expose artifact names only, not S3 object keys or pre-generated signed URLs.
 - Artifact URLs are minted on demand by the worker after the API authorizes the project owner. They expire after five minutes. The resulting URL remains a bearer link during that period.
 - The worker signing endpoint requires a shared internal API token and validates the project artifact key shape.
