@@ -75,13 +75,13 @@ Returns the latest 50 projects owned by the authenticated account, newest first.
 
 ### GET /projects/{id}
 
-Returns the latest project details, including the brief, status, formats and artifact names, only when the authenticated account owns it. An unknown project and a project belonging to another account both return HTTP 404. Invalid UUIDs return HTTP 400.
+Returns the latest project details, including the brief, status, formats, artifact names, a bounded text preview and the latest 50 generation-state events, only when the authenticated account owns it. An unknown project and a project belonging to another account both return HTTP 404. Invalid UUIDs return HTTP 400.
 
 ### GET /projects/{id}/artifacts/{index}/download-url
 
 Checks the authenticated account and project ownership before asking the internal worker to mint a five-minute S3-compatible signed URL for the selected artifact. The response is `{"downloadUrl":"https://...","expiresIn":300}`. Stored object keys and pre-generated URLs are not exposed in project responses. The returned URL is still a bearer link while valid and should not be shared.
 
-Current states include `queued`, `awaiting_provider`, `generating_content`, `creating_files`, `completed` and `failed`. Completed jobs include artifact names only; object keys and signed URLs are not returned in project responses.
+Current states include `queued`, `awaiting_provider`, `generating_content`, `creating_files`, `completed` and `failed`. The history is newest first and records state, message and timestamp. Completed jobs include artifact names only; object keys and signed URLs are not returned in project responses.
 
 ## Rate limits
 
