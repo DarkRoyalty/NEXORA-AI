@@ -172,6 +172,9 @@ object ProjectApi {
             }
         }
 
+    internal fun requestResearch(path: String, method: String, body: String?): String =
+        requestText(path, method, body, authenticated = true)
+
     private suspend fun authenticate(path: String, email: String, password: String): AuthSessionDto =
         withContext(Dispatchers.IO) {
             val payload = JSONObject()
