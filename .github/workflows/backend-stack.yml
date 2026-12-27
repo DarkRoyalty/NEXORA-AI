@@ -108,9 +108,9 @@ jobs:
           echo "$merged_library" | python -c "import json,sys; items=json.load(sys.stdin); item=next(x for x in items if x['doi']=='10.1234/ci-fixture'); assert item['collection']=='Research Archive'"
 
           delete_code=$(curl -sS -o /tmp/delete.json -w "%{http_code}" \
-            -X DELETE -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             -d '{"dois":["10.1234/ci-fixture"]}' \
-            http://localhost:8080/v1/research/sources)
+            http://localhost:8080/v1/research/sources/delete)
           test "$delete_code" = "200"
           python -c "import json; d=json.load(open('/tmp/delete.json')); assert d['deleted']==1"
           remaining_library=$(curl -fsS -H "Authorization: Bearer $token" http://localhost:8080/v1/research/sources)
