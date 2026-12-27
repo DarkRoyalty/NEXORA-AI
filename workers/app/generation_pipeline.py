@@ -223,8 +223,9 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                 sheet.freeze_panes = "A2"
                 sheet.auto_filter.ref = sheet.dimensions
                 for cell in sheet[1]:
-                    cell.font = copy(cell.font)
-                    cell.font = cell.font.copy(bold=True)
+                    header_font = copy(cell.font)
+                    header_font.bold = True
+                    cell.font = header_font
                 for column_cells in sheet.columns:
                     column_letter = column_cells[0].column_letter
                     max_length = max((len(str(cell.value or "")) for cell in column_cells), default=0)
@@ -242,8 +243,9 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                     cell.fill = PatternFill(fill_type="solid", fgColor=cell_style["fillColor"])
                     if cell_style["numberFormat"] != "General":
                         cell.number_format = cell_style["numberFormat"]
-                    cell.alignment = copy(cell.alignment)
-                    cell.alignment = cell.alignment.copy(horizontal=cell_style["alignment"])
+                    cell_alignment = copy(cell.alignment)
+                    cell_alignment.horizontal = cell_style["alignment"]
+                    cell.alignment = cell_alignment
                 except (KeyError, ValueError, TypeError):
                     continue
         book.save(path)
