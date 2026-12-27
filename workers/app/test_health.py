@@ -167,9 +167,9 @@ def test_office_editor_accepts_structured_tables_slides_and_workbook_cells():
             "title": "Updated Office project",
             "summary": "Updated summary",
             "sections": [{"heading": "Overview", "body": ["Paragraph one", "Paragraph two"]}],
-            "slides": [{"title": "Roadmap", "bullets": ["Phase one"], "notes": "Presenter notes stay attached"}],
+            "slides": [{"title": "Roadmap", "bullets": ["Phase one"], "notes": "Presenter notes stay attached", "design": {"background": "F4F0FF", "titleColor": "4A2870", "textColor": "24202A", "titleSize": 30, "bodySize": 18}}],
             "tables": [{"name": "Targets", "headers": ["Metric", "Value"], "rows": [["Growth", "12%"]]}],
-            "sheets": [{"name": "Budget", "rows": [["Item", "Amount"], ["Rent", "1200"], ["Total", "=SUM(B2:B2)"]]}],
+            "sheets": [{"name": "Budget", "rows": [["Item", "Amount"], ["Rent", "1200"], ["Total", "=SUM(B2:B2)"]], "cellStyles": [{"cell": "B2", "bold": True, "fontSize": 14, "numberFormat": "0.00", "fillColor": "FFFFFF", "fontColor": "222222"}]}],
             "style": {"bold": True, "italic": False, "fontSize": 12},
         },
     }
@@ -207,3 +207,33 @@ def test_office_editor_rejects_malformed_slide_notes_and_cells():
     }
     with pytest.raises(ValueError, match="notes"):
         worker_main.process_project_message(json.dumps(payload))
+
+def test_office_editor_rejects_out_of_bounds_cell_style():
+    payload = {
+        "id": "office-cell-style-limit",
+        "description": "Reject a cell style outside the supported grid",
+        "formats": ["XLSX"],
+        "editedContent": {
+            "title": "Workbook",
+            "summary": "Test",
+            "sheets": [{"name": "Data", "rows": [["x"]], "cellStyles": [{"cell": "ZZ900", "bold": True}]}],
+        },
+    }
+    with pytest.raises(ValueError, match="outside supported grid"):
+        worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_rejects_invalid_slide_theme_color():
+    payload = {
+        "id": "office-slide-theme-invalid",
+        "description": "Reject malformed slide color",
+        "formats": ["PPTX"],
+        "editedContent": {
+            "title": "Presentation",
+            "summary": "Test",
+            "slides": [{"title": "Slide", "bullets": [], "notes": "", "design": {"background": "not-a-color"}}],
+        },
+    }
+    with pytest.raises(ValueError, match="background"):
+        worker_main.process_project_message(json.dumps(payload))
+
