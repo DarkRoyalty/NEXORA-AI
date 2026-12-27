@@ -707,7 +707,149 @@ private fun TemplatesScreen(isRussian: Boolean, onCreate: () -> Unit) {
 }
 
 @Composable
-private fun ProfileScreen(isRussian: Boolean, onLanguage: () -> Unit) {
+private fun AuthScreen(
+    isRussian: Boolean,
+    onLanguage: () -> Unit,
+    onAuthenticated: (AuthSessionDto) -> Unit
+) {
+    var isRegister by rememberSaveable { mutableStateOf(true) }
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var isLoading by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            Text(
+                if (isRussian) "RU · EN" else "EN · RU",
+                color = AccentBright,
+                modifier = Modifier.clickable { onLanguage() }.padding(8.dp),
+                fontSize = 12.sp
+            )
+        }
+        Text("NEXORA", color = TextPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+        Text("AI OFFICE", color = AccentBright, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+        Spacer(Modifier.height(28.dp))
+        Text(
+            if (isRegister) {
+                if (isRussian) "Создайте аккаунт" else "Create your account"
+            } else {
+                if (isRussian) "С возвращением" else "Welcome back"
+            },
+            color = TextPrimary,
+            fontSize = 25.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            if (isRussian) "Ваши проекты и документы будут доступны в личном пространстве."
+            else "Your projects and documents will be available in your private workspace.",
+            color = TextMuted,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            modifier = Modifier.padding(top = 7.dp, bottom = 22.dp)
+        )
+        FieldLabel(if (isRussian) "EMAIL" else "EMAIL")
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it; errorMessage = "" },
+            modifier = Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 14.dp),
+            singleLine = true,
+            placeholder = { Text("name@example.com", color = TextMuted) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            shape = RoundedCornerShape(14.dp),
+            colors = fieldColors()
+        )
+        FieldLabel(if (isRussian) "ПАРОЛЬ" else "PASSWORD")
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it; errorMessage = "" },
+            modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
+            singleLine = true,
+            placeholder = { Text(if (isRussian) "Не менее 12 символов" else "At least 12 characters", color = TextMuted) },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            shape = RoundedCornerShape(14.dp),
+            colors = fieldColors()
+        )
+        if (errorMessage.isNotBlank()) {
+            Text(errorMessage, color = Color(0xFFFF9BBA), fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+        }
+        Button(
+            onClick = {
+                scope.launch {
+                    isLoading = true
+                    errorMessage = ""
+                    try {
+                        val result = if (isRegister) {
+                            ProjectApi.register(email, password)
+                        } else {
+                            ProjectApi.login(email, password)
+                        }
+                        onAuthenticated(result)
+                    } catch (error: Exception) {
+                        errorMessage = when (error.message) {
+                            "invalid_credentials" -> if (isRussian) "Неверный email или пароль." else "Email or password is incorrect."
+                            "email_already_registered" -> if (isRussian) "Этот email уже зарегистрирован. Войдите." else "This email is already registered. Please sign in."
+                            "invalid_registration" -> if (isRussian) "Проверьте email и пароль (не менее 12 символов)." else "Check your email and password (at least 12 characters)."
+                            "rate_limit_exceeded" -> if (isRussian) "Слишком много попыток. Попробуйте позже." else "Too many attempts. Please try again later."
+                            else -> if (isRussian) "Не удалось связаться с сервером." else "Could not connect to the server."
+                        }
+                    } finally {
+                        isLoading = false
+                    }
+                }
+            },
+            enabled = email.isNotBlank() && password.isNotBlank() && !isLoading,
+            modifier = Modifier.fillMaxWidth().padding(top = 20.dp).height(54.dp),
+            shape = RoundedCornerShape(15.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Accent,
+                contentColor = Color(0xFF21152F),
+                disabledContainerColor = PanelRaised,
+                disabledContentColor = TextMuted
+            )
+        ) {
+            Text(
+                when {
+                    isLoading -> if (isRussian) "Подождите..." else "Please wait..."
+                    isRegister && isRussian -> "Создать аккаунт"
+                    isRegister -> "Create account"
+                    isRussian -> "Войти"
+                    else -> "Sign in"
+                },
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Text(
+            if (isRegister) {
+                if (isRussian) "Уже есть аккаунт? Войти" else "Already have an account? Sign in"
+            } else {
+                if (isRussian) "Нет аккаунта? Зарегистрироваться" else "New to NEXORA? Create an account"
+            },
+            color = AccentBright,
+            fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally).clickable {
+                isRegister = !isRegister
+                errorMessage = ""
+            }.padding(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun ProfileScreen(
+    isRussian: Boolean,
+    userEmail: String,
+    onLanguage: () -> Unit,
+    onLogout: () -> Unit
+) {
     Column(
         modifier = Modifier.fillMaxSize().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -724,8 +866,8 @@ private fun ProfileScreen(isRussian: Boolean, onLanguage: () -> Unit) {
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text("NEXORA AI", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text(if (isRussian) "Гостевой режим · Демо" else "Guest mode · Demo", color = TextMuted, fontSize = 11.sp)
+                    Text(userEmail, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(if (isRussian) "Аккаунт NEXORA" else "NEXORA account", color = TextMuted, fontSize = 11.sp)
                 }
             }
         }
@@ -739,6 +881,20 @@ private fun ProfileScreen(isRussian: Boolean, onLanguage: () -> Unit) {
                 Text(if (isRussian) "Язык интерфейса" else "Interface language", color = TextPrimary, modifier = Modifier.weight(1f), fontSize = 14.sp)
                 Text(if (isRussian) "Русский  ↔  English" else "English  ↔  Русский", color = AccentBright, fontSize = 12.sp)
             }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable { onLogout() },
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            shape = RoundedCornerShape(14.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)
+        ) {
+            Text(
+                if (isRussian) "Выйти из аккаунта" else "Sign out",
+                color = Color(0xFFFF9BBA),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(16.dp)
+            )
         }
         Text(if (isRussian) "Версия 1.0.0 · Ранний прототип" else "Version 1.0.0 · Early prototype", color = TextMuted, fontSize = 11.sp)
     }
