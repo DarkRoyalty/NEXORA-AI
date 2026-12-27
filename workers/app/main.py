@@ -115,8 +115,13 @@ async def process_and_generate(raw_payload: str) -> None:
         await asyncio.to_thread(_set_job_state, job_id, status, message)
         return
 
-    await asyncio.to_thread(_set_job_state, job_id, "generating_content", "AI is preparing structured document content.")
     edited_content = payload.get("editedContent")
+    await asyncio.to_thread(
+        _set_job_state,
+        job_id,
+        "generating_content",
+        "Preparing document files from your edits." if isinstance(edited_content, dict) else "AI is preparing structured document content.",
+    )
     if isinstance(edited_content, dict):
         content = edited_content
     else:
