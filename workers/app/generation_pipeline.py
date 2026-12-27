@@ -11,6 +11,7 @@ from typing import Any
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.shared import RGBColor as DocxRGBColor
 import openpyxl
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
@@ -179,7 +180,7 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                 run.italic = paragraph_style["italic"]
                 run.font.size = Pt(paragraph_style["fontSize"])
                 run.font.underline = paragraph_style["underline"]
-                run.font.color.rgb = _rgb(paragraph_style["textColor"])
+                run.font.color.rgb = DocxRGBColor.from_string(paragraph_style["textColor"])
                 paragraph_obj.alignment = {
                     "left": WD_ALIGN_PARAGRAPH.LEFT,
                     "center": WD_ALIGN_PARAGRAPH.CENTER,
