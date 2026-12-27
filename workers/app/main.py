@@ -89,6 +89,7 @@ Keep the response valid JSON and do not include markdown fences."""
 
 
 def _validate_edited_content(content: object) -> dict:
+    """Validate bounded Office structure, source metadata, and resolvable citation markers."""
     if not isinstance(content, dict) or not isinstance(content.get("title"), str) or not isinstance(content.get("summary"), str):
         raise ValueError("Edited document content is invalid")
     if len(json.dumps(content, ensure_ascii=False)) > 4_000_000:
