@@ -383,24 +383,34 @@ fun OfficeEditorDialog(
                                             updateObjectArray("sheets", index) { it.put("rows", list) }
                                         }, height = 180)
                                     }
-                                    var styleCell by remember(index) { mutableStateOf("A1") }
                                     val cellStyles = sheet.optJSONArray("cellStyles") ?: JSONArray()
-                                    val activeCellStyle = (0 until cellStyles.length()).mapNotNull { cellStyles.optJSONObject(it) }.firstOrNull { it.optString("cell").equals(styleCell.trim(), ignoreCase = true) } ?: JSONObject()
-                                    Text(if (isRussian) "Формат выбранной ячейки" else "Selected cell formatting", color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                    EditorField(if (isRussian) "Адрес ячейки (например B3)" else "Cell reference (e.g. B3)", styleCell, { styleCell = it.trim().uppercase().take(5) })
+                                    val activeCellStyle = (0 until cellStyles.length()).mapNotNull { cellStyles.optJSONObject(it) }.firstOrNull { it.optString("cell").equals(selectedCell.trim(), ignoreCase = true) } ?: JSONObject()
+                                    Text((if (isRussian) "Формат выбранной ячейки: " else "Selected cell formatting: ") + selectedCell, color = EditorAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                         val cellBold = activeCellStyle.optBoolean("bold", false)
                                         val cellItalic = activeCellStyle.optBoolean("italic", false)
-                                        EditorAction(if (cellBold) "B" else "b") { updateCellStyle(index, styleCell, "bold", !cellBold) }
-                                        EditorAction(if (cellItalic) "I" else "i") { updateCellStyle(index, styleCell, "italic", !cellItalic) }
+                                        EditorAction(if (cellBold) "B" else "b") { updateCellStyle(index, selectedCell, "bold", !cellBold) }
+                                        EditorAction(if (cellItalic) "I" else "i") { updateCellStyle(index, selectedCell, "italic", !cellItalic) }
                                         val cellSize = activeCellStyle.optInt("fontSize", 11).coerceIn(8, 36)
-                                        EditorAction("−") { updateCellStyle(index, styleCell, "fontSize", (cellSize - 1).coerceAtLeast(8)) }
+                                        EditorAction("−") { updateCellStyle(index, selectedCell, "fontSize", (cellSize - 1).coerceAtLeast(8)) }
                                         Text("$cellSize pt", color = EditorText, fontSize = 9.sp)
-                                        EditorAction("+") { updateCellStyle(index, styleCell, "fontSize", (cellSize + 1).coerceAtMost(36)) }
+                                        EditorAction("+") { updateCellStyle(index, selectedCell, "fontSize", (cellSize + 1).coerceAtMost(36)) }
                                     }
-                                    EditorField(if (isRussian) "Формат числа (например 0.00 или 0%)" else "Number format (e.g. 0.00 or 0%)", activeCellStyle.optString("numberFormat", "General"), { updateCellStyle(index, styleCell, "numberFormat", it.take(64)) })
-                                    EditorField(if (isRussian) "Цвет заливки HEX" else "Fill color HEX", activeCellStyle.optString("fillColor", "FFFFFF"), { updateCellStyle(index, styleCell, "fillColor", it.trim().removePrefix("#").uppercase().take(6)) })
-                                    EditorField(if (isRussian) "Цвет текста HEX" else "Font color HEX", activeCellStyle.optString("fontColor", "24202A"), { updateCellStyle(index, styleCell, "fontColor", it.trim().removePrefix("#").uppercase().take(6)) })
+                                    EditorField(if (isRussian) "Формат числа (например 0.00 или 0%)" else "Number format (e.g. 0.00 or 0%)", activeCellStyle.optString("numberFormat", "General"), { updateCellStyle(index, selectedCell, "numberFormat", it.take(64)) })
+                                    val dataTypes = listOf("auto", "text", "number", "date", "formula")
+                                    val currentType = activeCellStyle.optString("dataType", "auto")
+                                    EditorAction((if (isRussian) "Тип данных: " else "Data type: ") + currentType) {
+                                        val next = dataTypes[(dataTypes.indexOf(currentType).coerceAtLeast(0) + 1) % dataTypes.size]
+                                        updateCellStyle(index, selectedCell, "dataType", next)
+                                    }
+                                    val alignments = listOf("left", "center", "right")
+                                    val currentAlignment = activeCellStyle.optString("alignment", "left")
+                                    EditorAction((if (isRussian) "Выравнивание: " else "Alignment: ") + currentAlignment) {
+                                        val next = alignments[(alignments.indexOf(currentAlignment).coerceAtLeast(0) + 1) % alignments.size]
+                                        updateCellStyle(index, selectedCell, "alignment", next)
+                                    }
+                                    EditorField(if (isRussian) "Цвет заливки HEX" else "Fill color HEX", activeCellStyle.optString("fillColor", "FFFFFF"), { updateCellStyle(index, selectedCell, "fillColor", it.trim().removePrefix("#").uppercase().take(6)) })
+                                    EditorField(if (isRussian) "Цвет текста HEX" else "Font color HEX", activeCellStyle.optString("fontColor", "24202A"), { updateCellStyle(index, selectedCell, "fontColor", it.trim().removePrefix("#").uppercase().take(6)) })
                                 }
                             }
                             EditorAction(if (isRussian) "+ Добавить лист" else "+ Add sheet") { addObject("sheets", JSONObject().put("name", "Sheet ${sheets.length() + 1}").put("rows", JSONArray())) }
