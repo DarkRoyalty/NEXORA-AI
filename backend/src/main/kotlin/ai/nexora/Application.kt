@@ -41,6 +41,20 @@ data class ProjectJob(
 private val json = Json { ignoreUnknownKeys = true }
 private val allowedFormats = setOf("DOCX", "PPTX", "XLSX", "PDF", "ZIP")
 
+private fun consumeRateLimit(
+    redisPool: JedisPool,
+    key: String,
+    limit: Long,
+    windowSeconds: Long = 60
+): Boolean = redisPool.resource.use { redis ->
+    val count = redis.incr(key)
+    if (count == 1L) redis.expire(key, windowSeconds)
+    count <= limit
+}
+
+private fun rateLimitKey(scope: String, remoteHost: String): String =
+    "nexora:rate:$scope:${RateLimitPolicy.clientFingerprint(remoteHost)}"
+
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
     val redisUri = URI.create(System.getenv("REDIS_URL") ?: "redis://localhost:6379")
@@ -57,6 +71,19 @@ fun main() {
             }
 
             post("/v1/projects") {
+                val clientKey = rateLimitKey("create", call.request.origin.remoteHost)
+                val allowed = try {
+                    consumeRateLimit(redisPool, clientKey, limit = 10)
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                    return@post
+                }
+                if (!allowed) {
+                    call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                    return@post
+                }
+
                 val request = runCatching { call.receive<CreateProjectRequest>() }.getOrNull()
                 if (request == null) {
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_json"))
@@ -68,7 +95,8 @@ fun main() {
                 val validationError = when {
                     name.isBlank() || name.length > 120 -> "name must contain 1-120 characters"
                     description.length < 10 || description.length > 12000 -> "description must contain 10-12000 characters"
-                    formats.isEmpty() || formats.any { it !in allowedFormats } -> "formats must contain DOCX, PPTX, XLSX, PDF or ZIP"
+                    formats.isEmpty() || formats.size > allowedFormats.size || formats.any { it !in allowedFormats } ->
+                        "formats must contain one or more of DOCX, PPTX, XLSX, PDF or ZIP"
                     else -> null
                 }
                 if (validationError != null) {
@@ -110,10 +138,25 @@ fun main() {
 
             get("/v1/projects/{id}") {
                 val id = call.parameters["id"]
-                if (id.isNullOrBlank()) {
-                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "missing_project_id"))
+                val parsedId = id?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                if (id.isNullOrBlank() || parsedId == null || parsedId.toString() != id.lowercase()) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_project_id"))
                     return@get
                 }
+
+                val clientKey = rateLimitKey("status", call.request.origin.remoteHost)
+                val allowed = try {
+                    consumeRateLimit(redisPool, clientKey, limit = 120)
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                    return@get
+                }
+                if (!allowed) {
+                    call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                    return@get
+                }
+
                 val fields = try {
                     redisPool.resource.use { it.hgetAll("nexora:job:$id") }
                 } catch (_: Exception) {
