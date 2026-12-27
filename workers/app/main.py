@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager, suppress
 import redis
 from fastapi import FastAPI
 
+from app.ai_gateway import provider_status
+
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
 redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
@@ -77,4 +79,9 @@ def health():
         queue_status = "ok"
     except redis.RedisError:
         queue_status = "unavailable"
-    return {"status": "ok", "service": "nexora-workers", "queue": queue_status}
+    return {
+        "status": "ok",
+        "service": "nexora-workers",
+        "queue": queue_status,
+        "ai": provider_status(),
+    }
