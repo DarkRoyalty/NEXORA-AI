@@ -49,7 +49,7 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
         project_name="Edited project",
         output_dir=tmp_path,
     )
-    assert len(paths) == 3
+    assert len(paths) == 4
     document = Document(tmp_path / "Edited-project.docx")
     assert document.paragraphs[0].text == "Revised project title"
     assert "First edited paragraph." in [paragraph.text for paragraph in document.paragraphs]
