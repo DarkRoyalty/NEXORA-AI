@@ -922,18 +922,18 @@ fun main() {
                 }
             }
 
-            delete("/v1/research/sources") {
+            post("/v1/research/sources/delete") {
                 val token = call.bearerToken()
                 val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
                 if (user == null) {
                     call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
-                    return@delete
+                    return@post
                 }
                 val request = runCatching { call.receive<ResearchDeleteRequest>() }.getOrNull()
                 val dois = request?.dois.orEmpty().map { it.trim().lowercase() }.distinct()
                 if (dois.isEmpty() || dois.size > 100 || dois.any { !it.matches(Regex("10\\.[0-9]{4,9}/[^\\s]{1,180}")) }) {
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_research_delete"))
-                    return@delete
+                    return@post
                 }
                 try {
                     val deleted = withContext(Dispatchers.IO) {
