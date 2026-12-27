@@ -2,26 +2,52 @@
 
 AI Office & Document Generation Platform.
 
-## v1 scope
-- Android client: Kotlin + Jetpack Compose
-- Backend: Kotlin + Ktor modular monolith
-- Python workers for document rendering and processing
-- PostgreSQL, Redis and S3-compatible object storage
-- Editable DOCX, PPTX, XLSX, PDF and ZIP outputs
+## Product scope
+- Android-first client with Russian and English UI
+- Kotlin/Ktor API and Redis-backed project queue
+- Python worker service for queued project validation and processing
+- PostgreSQL, Redis and S3-compatible object storage foundations
+- Planned editable outputs: DOCX, PPTX, XLSX, PDF and ZIP
 
 ## Repository layout
 - `android/` — Android application
-- `backend/` — Kotlin API
-- `workers/` — Python processing workers
-- `contracts/` — API and generation schemas
-- `infrastructure/` — local development and deployment
-- `docs/` — product and architecture specifications
-- `tests/` — automated tests
+- `backend/` — Kotlin API and container build
+- `workers/` — Python queue worker and processing service
+- `contracts/` — API and JSON schemas
+- `docs/` — product, architecture, security and generation specifications
 
-## Local development
-Copy `.env.example` to `.env`, configure local-only credentials, then run `docker compose up -d`.
+## Run the local API stack
 
-Never commit provider API keys, production credentials, or personal data.
+1. Copy `.env.example` to `.env` and change local development passwords.
+2. Run `docker compose up --build`.
+3. API health: `http://localhost:8080/health`.
+4. Worker health: `http://localhost:8090/health`.
 
-## Status
-Initial scaffold. This repository does not yet represent a release-ready product; features and CI must be implemented and verified.
+The Android debug build targets the Android emulator host at `http://10.0.2.2:8080`. A physical device needs a reachable API host configured through the Android build configuration.
+
+## Project API
+
+- `POST /v1/projects` — validates a project brief, stores its metadata in Redis and enqueues it.
+- `GET /v1/projects/{id}` — returns the latest queue status.
+
+Request example:
+
+```json
+{
+  "name": "Market research",
+  "description": "Prepare a market research report for a small business.",
+  "formats": ["DOCX", "PDF"]
+}
+```
+
+The current worker validates the queued request and moves it to `awaiting_provider`. This is intentional: an AI provider, generation pipeline, artifact storage and download flow are not yet connected. The application must not claim that files exist until those stages are implemented and verified.
+
+## Security
+
+- Provider API keys must remain server-side and must never be embedded in the APK.
+- Use only local development credentials in `.env`.
+- The current project endpoints are an early development scaffold; authentication, authorization, rate limits, durable project ownership and billing checks are required before public deployment.
+
+## Project status
+
+The project creation UI is connected to the initial API and queue contract. This is not a release-ready product yet. See [the roadmap](docs/ROADMAP.md) and [the project workflow contract](contracts/openapi/PROJECT_WORKFLOW.md).
