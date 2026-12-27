@@ -23,7 +23,7 @@ from openpyxl.chart import BarChart, LineChart, PieChart, Reference
 from openpyxl.styles import Font, PatternFill
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
-from pptx.enum.text import PP_ALIGN
+from pptx.enum.text import PP_ALIGN, MSO_AUTO_SIZE
 from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
@@ -254,6 +254,23 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                     }
                     for chart in (item.get("charts") if isinstance(item.get("charts"), list) else [])[:4]
                     if isinstance(chart, dict) and isinstance(chart.get("categories"), list)
+                ],
+                "elements": [
+                    {
+                        "type": element.get("type") if element.get("type") in ("text", "rectangle", "ellipse", "line") else "text",
+                        "text": str(element.get("text") or "")[:2000],
+                        "x": max(0.0, min(12.8, float(element.get("x", 1.0) or 0.0)),
+                        "y": max(0.0, min(7.0, float(element.get("y", 1.0) or 0.0)),
+                        "width": max(0.3, min(12.8, float(element.get("width", 4.0) or 0.3)),
+                        "height": max(0.3, min(7.0, float(element.get("height", 1.0) or 0.3)),
+                        "fill": _safe_hex(element.get("fill"), "B88CFF"),
+                        "textColor": _safe_hex(element.get("textColor"), "24202A"),
+                        "fontSize": max(8, min(72, int(element.get("fontSize", 20) or 20))),
+                        "bold": bool(element.get("bold", False)),
+                        "alignment": element.get("alignment") if element.get("alignment") in ("left", "center", "right") else "left",
+                    }
+                    for element in (item.get("elements") if isinstance(item.get("elements"), list) else [])[:40]
+                    if isinstance(element, dict)
                 ],
             })
     normal_sheets = []
@@ -529,6 +546,46 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
                 if chart_frame.has_legend:
                     chart_frame.legend.position = XL_LEGEND_POSITION.BOTTOM
                     chart_frame.legend.include_in_layout = False
+            # Array order is the z-order: later user elements render above earlier ones.
+            for element in item.get("elements", []):
+                left = Inches(element["x"])
+                top = Inches(element["y"])
+                width = Inches(min(element["width"], 13.333 - element["x"]))
+                height = Inches(min(element["height"], 7.5 - element["y"]))
+                if width <= 0 or height <= 0:
+                    continue
+                element_type = element["type"]
+                if element_type == "text":
+                    shape = slide.shapes.add_textbox(left, top, width, height)
+                    shape.text_frame.word_wrap = True
+                    shape.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+                    shape.text_frame.text = element["text"]
+                    for paragraph in shape.text_frame.paragraphs:
+                        paragraph.alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}[element["alignment"]]
+                        for run in paragraph.runs:
+                            run.font.size = Pt(element["fontSize"])
+                            run.font.bold = element["bold"]
+                            run.font.color.rgb = _rgb(element["textColor"])
+                elif element_type == "line":
+                    connector = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, left, top, left + width, top + height)
+                    connector.line.color.rgb = _rgb(element["fill"])
+                    connector.line.width = Pt(2)
+                else:
+                    shape_type = MSO_SHAPE.RECTANGLE if element_type == "rectangle" else MSO_SHAPE.OVAL
+                    shape = slide.shapes.add_shape(shape_type, left, top, width, height)
+                    shape.line.color.rgb = _rgb(element["fill"])
+                    shape.line.width = Pt(1.5)
+                    shape.fill.solid()
+                    shape.fill.fore_color.rgb = _rgb(element["fill"])
+                    if element["text"]:
+                        shape.text_frame.text = element["text"]
+                        shape.text_frame.word_wrap = True
+                        for paragraph in shape.text_frame.paragraphs:
+                            paragraph.alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}[element["alignment"]]
+                            for run in paragraph.runs:
+                                run.font.size = Pt(element["fontSize"])
+                                run.font.bold = element["bold"]
+                                run.font.color.rgb = _rgb(element["textColor"])
             if item["notes"]:
                 slide.notes_slide.notes_text_frame.text = item["notes"]
         deck.save(path)
