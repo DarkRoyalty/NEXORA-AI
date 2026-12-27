@@ -1,0 +1,104 @@
+"""Server-side AI provider gateway.
+
+Secrets are read only from the worker environment. No provider credentials belong
+in the Android application or API responses.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+
+import httpx
+
+
+class ProviderNotConfigured(RuntimeError):
+    """Raised when an AI provider has not been configured by the operator."""
+
+
+class ProviderResponseError(RuntimeError):
+    """Raised when the provider returns an unusable response."""
+
+
+@dataclass(frozen=True)
+class AISettings:
+    provider: str
+    base_url: str
+    model: str
+    api_key: str
+
+    @classmethod
+    def from_env(cls) -> "AISettings":
+        return cls(
+            provider=os.getenv("AI_PROVIDER", "none").strip().lower(),
+            base_url=os.getenv("AI_BASE_URL", "").strip().rstrip("/"),
+            model=os.getenv("AI_MODEL", "").strip(),
+            api_key=os.getenv("AI_API_KEY", "").strip(),
+        )
+
+    @property
+    def configured(self) -> bool:
+        return (
+            self.provider == "openai_compatible"
+            and bool(self.base_url)
+            and bool(self.model)
+            and bool(self.api_key)
+        )
+
+
+class AIGateway:
+    """Small OpenAI-compatible chat-completions adapter.
+
+    The base URL is operator-controlled configuration, never user input.
+    """
+
+    def __init__(self, settings: AISettings | None = None) -> None:
+        self.settings = settings or AISettings.from_env()
+
+    @property
+    def available(self) -> bool:
+        return self.settings.configured
+
+    async def generate_json(self, *, system: str, prompt: str) -> dict:
+        if not self.available:
+            raise ProviderNotConfigured(
+                "AI provider is unavailable. Configure AI_PROVIDER, AI_BASE_URL, "
+                "AI_MODEL and AI_API_KEY on the worker."
+            )
+
+        url = f"{self.settings.base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.settings.api_key}",
+            "Content-Type": "application/json",
+        }
+        body = {
+            "model": self.settings.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.3,
+        }
+        async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=10.0)) as client:
+            response = await client.post(url, headers=headers, json=body)
+            response.raise_for_status()
+
+        try:
+            content = response.json()["choices"][0]["message"]["content"]
+            result = json.loads(content)
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ProviderResponseError("AI provider returned invalid JSON content") from exc
+
+        if not isinstance(result, dict):
+            raise ProviderResponseError("AI provider response must be a JSON object")
+        return result
+
+
+def provider_status(settings: AISettings | None = None) -> dict[str, str | bool]:
+    current = settings or AISettings.from_env()
+    return {
+        "provider": current.provider,
+        "configured": current.configured,
+        "status": "ready" if current.configured else "not_configured",
+    }
