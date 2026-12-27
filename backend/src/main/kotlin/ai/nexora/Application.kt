@@ -18,6 +18,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -48,7 +49,8 @@ data class CreateProjectRequest(
 @Serializable
 data class CreateVersionRequest(
     val description: String,
-    val formats: List<String>
+    val formats: List<String>,
+    val editedContent: JsonElement? = null
 )
 
 @Serializable
@@ -82,7 +84,8 @@ data class ProjectJob(
     val history: List<GenerationEvent> = emptyList(),
     val rootProjectId: String = id,
     val versionNumber: Int = 1,
-    val sourceVersionId: String? = null
+    val sourceVersionId: String? = null,
+    val content: JsonElement? = null
 )
 
 @Serializable
@@ -97,7 +100,8 @@ private data class QueuedProject(
     val createdAt: String,
     val rootProjectId: String,
     val versionNumber: Int,
-    val sourceVersionId: String? = null
+    val sourceVersionId: String? = null,
+    val editedContent: JsonElement? = null
 )
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -451,7 +455,9 @@ fun main() {
                 }
                 val description = request.description.trim()
                 val formats = request.formats.map { it.uppercase() }.distinct()
-                if (description.length !in 10..12000 || formats.isEmpty() || formats.size > allowedFormats.size || formats.any { it !in allowedFormats }) {
+                if (description.length !in 10..12000 || formats.isEmpty() || formats.size > allowedFormats.size || formats.any { it !in allowedFormats } ||
+                    (request.editedContent != null && (request.editedContent !is JsonObject || request.editedContent.toString().length > 250000 ||
+                        request.editedContent.jsonObject["title"] == null || request.editedContent.jsonObject["summary"] == null))) {
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_version_request"))
                     return@post
                 }
@@ -478,7 +484,8 @@ fun main() {
                             createdAt = createdAt,
                             rootProjectId = rootId,
                             versionNumber = versionNumber,
-                            sourceVersionId = previousId
+                            sourceVersionId = previousId,
+                            editedContent = request.editedContent
                         )
                         redis.hset("nexora:job:$id", mapOf(
                             "id" to id,
@@ -491,7 +498,8 @@ fun main() {
                             "createdAt" to createdAt,
                             "rootProjectId" to rootId,
                             "versionNumber" to versionNumber.toString(),
-                            "sourceVersionId" to previousId
+                            "sourceVersionId" to previousId,
+                            "editedContent" to (request.editedContent?.toString() ?: "")
                         ))
                         redis.zadd("nexora:project:$rootId:versions", Instant.parse(createdAt).toEpochMilli().toDouble(), id)
                         redis.lpush("nexora:job:$id:history", json.encodeToString(GenerationEvent("queued", queued.message, createdAt)))
@@ -506,7 +514,8 @@ fun main() {
                             createdAt = createdAt,
                             rootProjectId = rootId,
                             versionNumber = versionNumber,
-                            sourceVersionId = previousId
+                            sourceVersionId = previousId,
+                            content = null
                         )
                     }
                     if (response == null) {
@@ -702,7 +711,8 @@ fun main() {
                         }.getOrDefault(emptyList()),
                         rootProjectId = fields["rootProjectId"] ?: id,
                         versionNumber = fields["versionNumber"]?.toIntOrNull() ?: 1,
-                        sourceVersionId = fields["sourceVersionId"]
+                        sourceVersionId = fields["sourceVersionId"],
+                        content = fields["sourceContent"]?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
                     )
                 )
             }
