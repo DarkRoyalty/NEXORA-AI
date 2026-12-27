@@ -11,7 +11,8 @@ from typing import Any
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.shared import RGBColor as DocxRGBColor
+from docx.enum.section import WD_ORIENT
+from docx.shared import RGBColor as DocxRGBColor, Inches as DocxInches
 import openpyxl
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
@@ -44,6 +45,56 @@ def _rgb(value: str) -> RGBColor:
     return RGBColor.from_string(value)
 
 
+
+def _set_docx_cell_shading(cell, fill: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    tc_pr = cell._tc.get_or_add_tcPr()
+    shading = tc_pr.find(qn("w:shd"))
+    if shading is None:
+        shading = OxmlElement("w:shd")
+        tc_pr.append(shading)
+    shading.set(qn("w:fill"), fill)
+
+
+def _set_docx_table_borders(table, color: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    tbl_pr = table._tbl.tblPr
+    borders = tbl_pr.first_child_found_in("w:tblBorders")
+    if borders is None:
+        borders = OxmlElement("w:tblBorders")
+        tbl_pr.append(borders)
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        tag = "w:" + edge
+        element = borders.find(qn(tag))
+        if element is None:
+            element = OxmlElement(tag)
+            borders.append(element)
+        element.set(qn("w:val"), "single")
+        element.set(qn("w:sz"), "4")
+        element.set(qn("w:space"), "0")
+        element.set(qn("w:color"), color)
+
+
+def _add_page_number(paragraph) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    run = paragraph.add_run()
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    instruction = OxmlElement("w:instrText")
+    instruction.set(qn("xml:space"), "preserve")
+    instruction.text = " PAGE "
+    separate = OxmlElement("w:fldChar")
+    separate.set(qn("w:fldCharType"), "separate")
+    displayed = OxmlElement("w:t")
+    displayed.text = "1"
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    run._r.extend([begin, instruction, separate, displayed, end])
+
+
 def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
     title = str(data.get("title") or "NEXORA AI document").strip()[:180]
     summary = str(data.get("summary") or brief).strip()
@@ -52,6 +103,15 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
     sheets = data.get("sheets") if isinstance(data.get("sheets"), list) else []
     tables = data.get("tables") if isinstance(data.get("tables"), list) else []
     style = data.get("style") if isinstance(data.get("style"), dict) else {}
+    raw_page = data.get("pageLayout") if isinstance(data.get("pageLayout"), dict) else {}
+    page_layout = {
+        "size": raw_page.get("size") if raw_page.get("size") in ("A4", "LETTER") else "A4",
+        "orientation": raw_page.get("orientation") if raw_page.get("orientation") in ("portrait", "landscape") else "portrait",
+        "margin": raw_page.get("margin") if raw_page.get("margin") in ("narrow", "normal", "wide") else "normal",
+        "header": str(raw_page.get("header") or "")[:180],
+        "footer": str(raw_page.get("footer") or "")[:180],
+        "pageNumbers": bool(raw_page.get("pageNumbers", False)),
+    }
     normal_sections = []
     for item in sections:
         if isinstance(item, dict):
@@ -153,8 +213,18 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
         if isinstance(item, dict):
             headers = item.get("headers") if isinstance(item.get("headers"), list) else []
             rows = item.get("rows") if isinstance(item.get("rows"), list) else []
-            normal_tables.append({"name": str(item.get("name") or "Table")[:120], "headers": [str(cell) for cell in headers][:16], "rows": [[str(cell) if cell is not None else "" for cell in row[:16]] for row in rows if isinstance(row, list)][:100]})
-    return {"title": title, "summary": summary, "sections": normal_sections, "slides": normal_slides, "sheets": normal_sheets, "tables": normal_tables, "style": {"bold": bool(style.get("bold", False)), "italic": bool(style.get("italic", False)), "fontSize": max(9, min(18, int(style.get("fontSize", 11) or 11)))}}
+            normal_tables.append({
+                "name": str(item.get("name") or "Table")[:120],
+                "headers": [str(cell) for cell in headers][:16],
+                "rows": [[str(cell) if cell is not None else "" for cell in row[:16]] for row in rows if isinstance(row, list)][:100],
+                "headerFill": _safe_hex(item.get("headerFill"), "4A2870"),
+                "headerTextColor": _safe_hex(item.get("headerTextColor"), "FFFFFF"),
+                "bandedRows": bool(item.get("bandedRows", True)),
+                "bandFill": _safe_hex(item.get("bandFill"), "F3EFF8"),
+                "borderColor": _safe_hex(item.get("borderColor"), "D8D0E2"),
+                "alignment": item.get("alignment") if item.get("alignment") in ("left", "center", "right") else "left",
+            })
+    return {"title": title, "summary": summary, "sections": normal_sections, "slides": normal_slides, "sheets": normal_sheets, "tables": normal_tables, "pageLayout": page_layout, "style": {"bold": bool(style.get("bold", False)), "italic": bool(style.get("italic", False)), "fontSize": max(9, min(18, int(style.get("fontSize", 11) or 11)))}}
 
 
 def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_name: str, output_dir: Path) -> list[Path]:
@@ -165,6 +235,26 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
     if "DOCX" in formats:
         path = output_dir / f"{base}.docx"
         doc = Document()
+        page = data["pageLayout"]
+        for section in doc.sections:
+            section.orientation = WD_ORIENT.LANDSCAPE if page["orientation"] == "landscape" else WD_ORIENT.PORTRAIT
+            if page["size"] == "LETTER":
+                width, height = DocxInches(8.5), DocxInches(11)
+            else:
+                width, height = DocxInches(8.27), DocxInches(11.69)
+            if page["orientation"] == "landscape":
+                section.page_width, section.page_height = height, width
+            else:
+                section.page_width, section.page_height = width, height
+            margin = DocxInches({"narrow": 0.5, "normal": 1.0, "wide": 1.25}[page["margin"]])
+            section.top_margin = section.bottom_margin = margin
+            section.left_margin = section.right_margin = margin
+            if page["header"]:
+                section.header.paragraphs[0].text = page["header"]
+            if page["footer"]:
+                section.footer.paragraphs[0].text = page["footer"]
+            if page["pageNumbers"]:
+                _add_page_number(section.footer.paragraphs[0])
         doc.add_heading(data["title"], 0)
         summary_paragraph = doc.add_paragraph()
         summary_run = summary_paragraph.add_run(data["summary"])
@@ -193,15 +283,23 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
             if matrix:
                 width = max(len(row) for row in matrix)
                 table = doc.add_table(rows=0, cols=width)
-                table.style = "Light Shading Accent 1"
+                table.style = "Table Grid"
+                table.alignment = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER, "right": WD_ALIGN_PARAGRAPH.RIGHT}[table_data["alignment"]]
+                _set_docx_table_borders(table, table_data["borderColor"])
                 for row_index, row in enumerate(matrix):
                     cells = table.add_row().cells
                     for column_index in range(width):
                         value = row[column_index] if column_index < len(row) else ""
                         cells[column_index].text = value
+                        for paragraph in cells[column_index].paragraphs:
+                            paragraph.alignment = {"left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER, "right": WD_ALIGN_PARAGRAPH.RIGHT}[table_data["alignment"]]
                         if row_index == 0 and table_data["headers"]:
+                            _set_docx_cell_shading(cells[column_index], table_data["headerFill"])
                             for run in cells[column_index].paragraphs[0].runs:
                                 run.bold = True
+                                run.font.color.rgb = DocxRGBColor.from_string(table_data["headerTextColor"])
+                        elif table_data["bandedRows"] and row_index % 2 == 0:
+                            _set_docx_cell_shading(cells[column_index], table_data["bandFill"])
         doc.save(path)
         created.append(path)
 
