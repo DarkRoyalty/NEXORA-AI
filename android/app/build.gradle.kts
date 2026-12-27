@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val releaseApiBaseUrl = providers.gradleProperty("nexoraApiBaseUrl")
+    .orElse(providers.environmentVariable("NEXORA_API_BASE_URL"))
+    .orElse("https://api.nexora.ai")
+    .get()
+val debugApiBaseUrl = providers.gradleProperty("nexoraDebugApiBaseUrl")
+    .orElse(providers.environmentVariable("NEXORA_DEBUG_API_BASE_URL"))
+    .orElse("http://10.0.2.2:8080")
+    .get()
+
 android {
     namespace = "ai.nexora.app"
     compileSdk = 35
@@ -12,11 +22,11 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
-        buildConfigField("String", "API_BASE_URL", "\"https://api.nexora.ai\"")
+        buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
     }
     buildTypes {
         debug {
-            buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080\"")
+            buildConfigField("String", "API_BASE_URL", "\"$debugApiBaseUrl\"")
         }
     }
     compileOptions {
@@ -29,6 +39,7 @@ android {
         buildConfig = true
     }
 }
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
