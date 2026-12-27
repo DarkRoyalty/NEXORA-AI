@@ -307,6 +307,7 @@ object OfficeBinaryParser {
         val workbookXml = entries["xl/workbook.xml"] ?: throw IllegalArgumentException("xlsx_workbook_xml_missing")
         val relationshipXml = entries["xl/_rels/workbook.xml.rels"]
         val relationships = relationshipXml?.let(::parseRelationships) ?: emptyMap()
+        val workbookStyles = entries["xl/styles.xml"]?.let(::parseXlsxStyles) ?: emptyList()
         val sheetDefinitions = parseSheetDefinitions(workbookXml)
         val sheets = JSONArray()
         sheetDefinitions.forEachIndexed { index, definition ->
@@ -319,8 +320,11 @@ object OfficeBinaryParser {
                 }
             } ?: "xl/worksheets/sheet${index + 1}.xml"
             val sheetXml = entries[normalizedTarget] ?: entries["xl/worksheets/sheet${index + 1}.xml"] ?: return@forEachIndexed
-            val rows = parseWorksheet(sheetXml, sharedStrings)
-            sheets.put(JSONObject().put("name", definition.first).put("rows", rows))
+            val parsedSheet = parseWorksheet(sheetXml, sharedStrings, workbookStyles)
+            sheets.put(JSONObject()
+                .put("name", definition.first)
+                .put("rows", parsedSheet.first)
+                .put("cellStyles", parsedSheet.second))
         }
         require(sheets.length() > 0) { "xlsx_sheets_not_found" }
         return JSONObject()
@@ -330,6 +334,104 @@ object OfficeBinaryParser {
             .put("tables", JSONArray())
             .put("slides", JSONArray())
             .put("sheets", sheets)
+    }
+
+    private fun parseXlsxStyles(xml: String): List<JSONObject> {
+        val customFormats = LinkedHashMap<Int, String>()
+        val fonts = ArrayList<JSONObject>()
+        val fills = ArrayList<String>()
+        val cellFormats = ArrayList<JSONObject>()
+        val p = parser(xml)
+        var inFonts = false
+        var inFont = false
+        var inFills = false
+        var inFill = false
+        var inXfs = false
+        var inXf = false
+        var font = JSONObject()
+        var fillColor = ""
+        var cellFormat = JSONObject()
+        while (p.eventType != XmlPullParser.END_DOCUMENT) {
+            when (p.eventType) {
+                XmlPullParser.START_TAG -> when (localName(p)) {
+                    "numFmt" -> {
+                        val id = p.getAttributeValue(null, "numFmtId")?.toIntOrNull()
+                        val code = p.getAttributeValue(null, "formatCode")
+                        if (id != null && !code.isNullOrBlank()) customFormats[id] = code
+                    }
+                    "fonts" -> inFonts = true
+                    "font" -> if (inFonts) { inFont = true; font = JSONObject() }
+                    "b" -> if (inFont) font.put("bold", p.getAttributeValue(null, "val") != "0")
+                    "i" -> if (inFont) font.put("italic", p.getAttributeValue(null, "val") != "0")
+                    "sz" -> if (inFont) p.getAttributeValue(null, "val")?.toFloatOrNull()?.let { font.put("fontSize", it.toInt().coerceIn(1, 72)) }
+                    "color" -> if (inFont) {
+                        val rgb = p.getAttributeValue(null, "rgb").orEmpty().uppercase()
+                        if (rgb.matches(Regex("(?:[0-9A-F]{6}|[0-9A-F]{8})"))) font.put("fontColor", rgb.takeLast(6))
+                    }
+                    "fills" -> inFills = true
+                    "fill" -> if (inFills) { inFill = true; fillColor = "" }
+                    "fgColor" -> if (inFill) {
+                        val rgb = p.getAttributeValue(null, "rgb").orEmpty().uppercase()
+                        if (rgb.matches(Regex("(?:[0-9A-F]{6}|[0-9A-F]{8})"))) fillColor = rgb.takeLast(6)
+                    }
+                    "cellXfs" -> inXfs = true
+                    "xf" -> if (inXfs) {
+                        inXf = true
+                        cellFormat = JSONObject()
+                            .put("fontId", p.getAttributeValue(null, "fontId")?.toIntOrNull() ?: 0)
+                            .put("fillId", p.getAttributeValue(null, "fillId")?.toIntOrNull() ?: 0)
+                            .put("numFmtId", p.getAttributeValue(null, "numFmtId")?.toIntOrNull() ?: 0)
+                    }
+                    "alignment" -> if (inXf) {
+                        val horizontal = p.getAttributeValue(null, "horizontal")
+                        val mapped = when (horizontal) {
+                            "center", "centerContinuous" -> "center"
+                            "right" -> "right"
+                            "left", "general", null -> "left"
+                            else -> null
+                        }
+                        if (mapped != null) cellFormat.put("alignment", mapped)
+                    }
+                }
+                XmlPullParser.END_TAG -> when (localName(p)) {
+                    "font" -> if (inFont) { fonts.add(font); inFont = false }
+                    "fonts" -> inFonts = false
+                    "fill" -> if (inFill) { fills.add(fillColor); inFill = false }
+                    "fills" -> inFills = false
+                    "xf" -> if (inXf) { cellFormats.add(cellFormat); inXf = false }
+                    "cellXfs" -> inXfs = false
+                }
+            }
+            p.next()
+        }
+        val builtInFormats = mapOf(1 to "0", 2 to "0.00", 3 to "#,##0", 4 to "#,##0.00", 9 to "0%", 10 to "0.00%", 14 to "yyyy-mm-dd")
+        return cellFormats.map { format ->
+            val result = JSONObject()
+            val fontStyle = fonts.getOrNull(format.optInt("fontId")) ?: JSONObject()
+            val fill = fills.getOrNull(format.optInt("fillId")).orEmpty()
+            if (fontStyle.optBoolean("bold")) result.put("bold", true)
+            if (fontStyle.optBoolean("italic")) result.put("italic", true)
+            if (fontStyle.has("fontSize")) result.put("fontSize", fontStyle.optInt("fontSize").coerceIn(8, 36))
+            if (fontStyle.has("fontColor")) result.put("fontColor", fontStyle.optString("fontColor"))
+            if (fill.isNotBlank() && fill != "000000") result.put("fillColor", fill)
+            val formatId = format.optInt("numFmtId")
+            val numberFormat = customFormats[formatId] ?: builtInFormats[formatId]
+            if (!numberFormat.isNullOrBlank()) result.put("numberFormat", numberFormat)
+            if (format.has("alignment")) result.put("alignment", format.optString("alignment"))
+            if (formatId == 14 || numberFormat.orEmpty().contains("yy", ignoreCase = true)) result.put("dataType", "date")
+            result
+        }
+    }
+
+    private fun columnName(columnIndex: Int): String {
+        var value = columnIndex + 1
+        val result = StringBuilder()
+        while (value > 0) {
+            val remainder = (value - 1) % 26
+            result.insert(0, ('A'.code + remainder).toChar())
+            value = (value - 1) / 26
+        }
+        return result.toString()
     }
 
     private fun parseSharedStrings(xml: String): List<String> {
@@ -382,11 +484,17 @@ object OfficeBinaryParser {
         return result
     }
 
-    private fun parseWorksheet(xml: String, sharedStrings: List<String>): JSONArray {
+    private fun parseWorksheet(
+        xml: String,
+        sharedStrings: List<String>,
+        workbookStyles: List<JSONObject>
+    ): Pair<JSONArray, JSONArray> {
         val cells = LinkedHashMap<Int, LinkedHashMap<Int, String>>()
+        val cellStyles = JSONArray()
         val p = parser(xml)
         var cellRef = ""
         var cellType = ""
+        var styleIndex = 0
         var formula = ""
         var value = ""
         var inlineValue = ""
@@ -399,6 +507,7 @@ object OfficeBinaryParser {
                         inCell = true
                         cellRef = p.getAttributeValue(null, "r").orEmpty()
                         cellType = p.getAttributeValue(null, "t").orEmpty()
+                        styleIndex = p.getAttributeValue(null, "s")?.toIntOrNull() ?: 0
                         formula = ""; value = ""; inlineValue = ""
                     }
                     "f" -> if (inCell) formula = p.nextText()
@@ -420,6 +529,15 @@ object OfficeBinaryParser {
                                     else -> value
                                 }
                                 cells.getOrPut(position.first) { LinkedHashMap() }[position.second] = cellValue
+                                val baseStyle = workbookStyles.getOrNull(styleIndex)
+                                if (baseStyle != null && baseStyle.length() > 0) {
+                                    val style = JSONObject(baseStyle.toString())
+                                        .put("cell", columnName(position.second) + (position.first + 1))
+                                    if (formula.isNotBlank()) style.put("dataType", "formula")
+                                    else if (cellType == "s" || cellType == "inlineStr" || cellType == "str") style.put("dataType", "text")
+                                    else if (!style.has("dataType")) style.put("dataType", "number")
+                                    cellStyles.put(style)
+                                }
                             }
                         }
                         inCell = false
@@ -429,7 +547,7 @@ object OfficeBinaryParser {
             p.next()
         }
         val rows = JSONArray()
-        val maxRow = cells.keys.maxOrNull() ?: return rows
+        val maxRow = cells.keys.maxOrNull() ?: return Pair(rows, cellStyles)
         for (rowIndex in 0..maxRow.coerceAtMost(499)) {
             val row = JSONArray()
             val rowCells = cells[rowIndex].orEmpty()
@@ -437,7 +555,7 @@ object OfficeBinaryParser {
             for (column in 0..maxColumn.coerceAtMost(59)) row.put(rowCells[column].orEmpty())
             rows.put(row)
         }
-        return rows
+        return Pair(rows, cellStyles)
     }
 
     private fun cellPosition(reference: String): Pair<Int, Int>? {
