@@ -1,15 +1,17 @@
 import asyncio
 import json
 import os
+import hmac
 import tempfile
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import redis
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel
 
 from app.ai_gateway import AIGateway, AISettings, provider_status
-from app.artifact_store import upload_artifacts
+from app.artifact_store import create_download_url, upload_artifacts
 from app.generation_pipeline import generate_artifacts
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
@@ -128,6 +130,28 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="NEXORA Workers", version="0.3.0", lifespan=lifespan)
+
+
+
+class SignArtifactRequest(BaseModel):
+    key: str
+
+
+@app.post("/internal/artifacts/sign")
+def sign_artifact(
+    request: SignArtifactRequest,
+    x_internal_token: str | None = Header(default=None),
+):
+    expected = os.getenv("INTERNAL_API_TOKEN", "")
+    if not expected or not hmac.compare_digest(x_internal_token or "", expected):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    parts = request.key.split("/")
+    if len(parts) != 3 or parts[0] != "projects" or not parts[1] or not parts[2]:
+        raise HTTPException(status_code=400, detail="invalid_artifact_key")
+    try:
+        return {"downloadUrl": create_download_url(request.key, expires_in=300)}
+    except Exception:
+        raise HTTPException(status_code=503, detail="artifact_signing_unavailable")
 
 
 @app.get("/health")
