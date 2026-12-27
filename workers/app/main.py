@@ -177,6 +177,25 @@ def _validate_edited_content(content: object) -> dict:
         charts = slide.get("charts", [])
         if not isinstance(charts, list) or len(charts) > 4:
             raise ValueError("Edited slide charts are invalid")
+        slide_table = slide.get("table", {})
+        if not isinstance(slide_table, dict):
+            raise ValueError("Edited slide table is invalid")
+        table_headers = slide_table.get("headers", [])
+        table_rows = slide_table.get("rows", [])
+        if not isinstance(table_headers, list) or len(table_headers) > 8 or not isinstance(table_rows, list) or len(table_rows) > 20:
+            raise ValueError("Edited slide table dimensions are invalid")
+        for cell in table_headers:
+            require_text(cell, f"slides[{index}].table.headers", 120)
+        for row in table_rows:
+            if not isinstance(row, list) or len(row) > 8:
+                raise ValueError("Edited slide table row is invalid")
+            for cell in row:
+                require_text(cell, f"slides[{index}].table.rows", 500)
+        for color_key in ("headerFill", "headerTextColor", "bandFill", "borderColor"):
+            if color_key in slide_table and (not isinstance(slide_table[color_key], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", slide_table[color_key])):
+                raise ValueError(f"Edited slide table {color_key} is invalid")
+        if "bandedRows" in slide_table and not isinstance(slide_table["bandedRows"], bool):
+            raise ValueError("Edited slide table banded rows option is invalid")
         for chart in charts:
             if not isinstance(chart, dict) or chart.get("type", "bar") not in ("bar", "line", "pie"):
                 raise ValueError("Edited slide chart type is invalid")
