@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from docx import Document
+import openpyxl
 from openpyxl import Workbook
+from openpyxl.chart import BarChart, LineChart, PieChart, Reference
 from openpyxl.styles import Font, PatternFill
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
@@ -121,6 +123,19 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
                 "name": str(item.get("name") or "Data")[:31],
                 "rows": [[str(cell) if cell is not None else "" for cell in row] for row in rows if isinstance(row, list)],
                 "cellStyles": cell_styles,
+                "charts": [
+                    {
+                        "type": chart.get("type") if chart.get("type") in ("bar", "line", "pie") else "bar",
+                        "title": str(chart.get("title") or "Chart")[:120],
+                        "categoryColumn": str(chart.get("categoryColumn") or "A").upper(),
+                        "valueColumns": [str(column).upper() for column in chart.get("valueColumns", [])[:6]],
+                        "headerRow": int(chart.get("headerRow", 1) or 1),
+                        "firstDataRow": int(chart.get("firstDataRow", 2) or 2),
+                        "lastDataRow": int(chart.get("lastDataRow", 10) or 10),
+                    }
+                    for chart in (item.get("charts") if isinstance(item.get("charts"), list) else [])[:4]
+                    if isinstance(chart, dict)
+                ],
             })
     normal_tables = []
     for item in tables:
@@ -253,6 +268,26 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
             sheet = book.create_sheet(title=item["name"] or "Data")
             for row in item["rows"]:
                 sheet.append(row)
+            for chart_index, chart_spec in enumerate(item.get("charts", [])):
+                chart_class = {"bar": BarChart, "line": LineChart, "pie": PieChart}[chart_spec["type"]]
+                chart = chart_class()
+                chart.title = chart_spec["title"]
+                category_column = openpyxl.utils.column_index_from_string(chart_spec["categoryColumn"])
+                first_row = chart_spec["firstDataRow"]
+                last_row = chart_spec["lastDataRow"]
+                categories = Reference(sheet, min_col=category_column, min_row=first_row, max_row=last_row)
+                for value_column in chart_spec["valueColumns"]:
+                    value_index = openpyxl.utils.column_index_from_string(value_column)
+                    values = Reference(sheet, min_col=value_index, min_row=chart_spec["headerRow"], max_row=last_row)
+                    chart.add_data(values, titles_from_data=True)
+                chart.set_categories(categories)
+                if chart_spec["type"] == "bar":
+                    chart.type = "col"
+                chart.height = 8
+                chart.width = 16
+                anchor_column = 7 + (chart_index % 2) * 9
+                anchor_row = 2 + (chart_index // 2) * 18
+                sheet.add_chart(chart, f"{openpyxl.utils.get_column_letter(anchor_column)}{anchor_row}")
             for cell_style in item["cellStyles"]:
                 try:
                     cell = sheet[cell_style["cell"]]
