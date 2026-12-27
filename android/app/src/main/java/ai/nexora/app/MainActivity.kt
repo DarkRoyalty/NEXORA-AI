@@ -667,6 +667,11 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
     var editTitle by remember { mutableStateOf("") }
     var editSummary by remember { mutableStateOf("") }
     var editBody by remember { mutableStateOf("") }
+    var editTables by remember { mutableStateOf("") }
+    var editSlides by remember { mutableStateOf("") }
+    var editSheets by remember { mutableStateOf("") }
+    var editBold by remember { mutableStateOf(false) }
+    var editItalic by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
 
@@ -695,6 +700,48 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                 editBody = loaded.preview?.sections?.joinToString("\n\n") { section ->
                     (if (section.heading.isNotBlank()) section.heading + "\n" else "") + section.body.joinToString("\n\n")
                 }.orEmpty()
+                val source = loaded.contentJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+                editTables = source?.optJSONArray("tables")?.let { array ->
+                    (0 until array.length()).joinToString("\n\n") { index ->
+                        val table = array.optJSONObject(index) ?: JSONObject()
+                        val headers = table.optJSONArray("headers") ?: JSONArray()
+                        val rows = table.optJSONArray("rows") ?: JSONArray()
+                        buildString {
+                            append(table.optString("name", "Table")).append("\n")
+                            append((0 until headers.length()).joinToString("\t") { headers.optString(it) })
+                            for (rowIndex in 0 until rows.length()) {
+                                val row = rows.optJSONArray(rowIndex) ?: JSONArray()
+                                append("\n").append((0 until row.length()).joinToString("\t") { row.optString(it) })
+                            }
+                        }
+                    }
+                }.orEmpty()
+                editSlides = source?.optJSONArray("slides")?.let { array ->
+                    (0 until array.length()).joinToString("\n\n") { index ->
+                        val slide = array.optJSONObject(index) ?: JSONObject()
+                        val bullets = slide.optJSONArray("bullets") ?: JSONArray()
+                        buildString {
+                            append(slide.optString("title")).append("\n")
+                            for (bulletIndex in 0 until bullets.length()) append("- ").append(bullets.optString(bulletIndex)).append("\n")
+                        }.trimEnd()
+                    }
+                }.orEmpty()
+                editSheets = source?.optJSONArray("sheets")?.let { array ->
+                    (0 until array.length()).joinToString("\n\n") { index ->
+                        val sheet = array.optJSONObject(index) ?: JSONObject()
+                        val rows = sheet.optJSONArray("rows") ?: JSONArray()
+                        buildString {
+                            append("Sheet: ").append(sheet.optString("name", "Data")).append("\n")
+                            for (rowIndex in 0 until rows.length()) {
+                                val row = rows.optJSONArray(rowIndex) ?: JSONArray()
+                                append((0 until row.length()).joinToString("\t") { row.optString(it) }).append("\n")
+                            }
+                        }.trimEnd()
+                    }
+                }.orEmpty()
+                val style = source?.optJSONObject("style")
+                editBold = style?.optBoolean("bold", false) ?: false
+                editItalic = style?.optBoolean("italic", false) ?: false
             } catch (error: Exception) { detailError = error.message ?: if (isRussian) "Не удалось обновить проект." else "Could not refresh project." }
             finally { isDetailLoading = false }
         }
