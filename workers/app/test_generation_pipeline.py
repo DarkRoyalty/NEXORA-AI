@@ -39,7 +39,7 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
         "summary": "Updated by the user in the NEXORA editor.",
         "sections": [{"heading": "Content", "body": ["First edited paragraph.", "Second edited paragraph."], "bodyStyles": [{"bold": False, "italic": True, "fontSize": 14}, {"bold": True, "italic": False, "fontSize": 18}]}],
         "slides": [{"title": "Preserved slide", "bullets": ["Existing bullet"], "design": {"background": "112233", "titleColor": "FF0000", "textColor": "00AA44", "titleSize": 36, "bodySize": 22}}],
-        "sheets": [{"name": "Preserved", "rows": [["Field", "Value"], ["Status", "Kept"], ["Total", "=SUM(B2:B2)"]], "cellStyles": [{"cell": "B2", "bold": True, "italic": True, "fontSize": 16, "numberFormat": "0.00", "fillColor": "FFEEDD", "fontColor": "123456"}]}],
+        "sheets": [{"name": "Preserved", "rows": [["Field", "Value", "Date", "Formula"], ["Status", "Kept", "2026-12-27", "SUM(B2:B2)"], ["Total", "=SUM(B2:B2)", "", ""]], "cellStyles": [{"cell": "B2", "bold": True, "italic": True, "fontSize": 16, "numberFormat": "0.00", "fillColor": "FFEEDD", "fontColor": "123456", "alignment": "center"}, {"cell": "B3", "dataType": "number", "alignment": "right"}, {"cell": "C2", "dataType": "date"}, {"cell": "D2", "dataType": "formula"}]}],
         "tables": [{"name": "Summary table", "headers": ["Metric", "Value"], "rows": [["Completion", "100%"]]}],
         "style": {"bold": True, "italic": True, "fontSize": 12},
     }
@@ -87,4 +87,8 @@ def test_rebuilds_artifacts_from_user_edited_content(tmp_path: Path):
     assert styled_cell.font.color.rgb == "00123456"
     assert styled_cell.fill.fgColor.rgb == "00FFEEDD"
     assert styled_cell.number_format == "0.00"
+    assert styled_cell.alignment.horizontal == "center"
+    assert workbook["Preserved"]["B3"].value == "Kept"
+    assert workbook["Preserved"]["C2"].value.year == 2026
+    assert workbook["Preserved"]["D2"].value == "=SUM(B2:B2)"
     assert (tmp_path / "Edited-project.pdf").stat().st_size > 500
