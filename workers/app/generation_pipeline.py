@@ -40,7 +40,17 @@ def _normalise_content(data: dict[str, Any], brief: str) -> dict[str, Any]:
             body = item.get("body") or []
             if isinstance(body, str):
                 body = [body]
-            normal_sections.append({"heading": heading, "body": [str(x) for x in body if x is not None]})
+            body_text = [str(x) for x in body if x is not None]
+            raw_styles = item.get("bodyStyles") if isinstance(item.get("bodyStyles"), list) else []
+            body_styles = []
+            for index in range(len(body_text)):
+                raw_style = raw_styles[index] if index < len(raw_styles) and isinstance(raw_styles[index], dict) else {}
+                body_styles.append({
+                    "bold": bool(raw_style.get("bold", style.get("bold", False))),
+                    "italic": bool(raw_style.get("italic", style.get("italic", False))),
+                    "fontSize": max(9, min(24, int(raw_style.get("fontSize", style.get("fontSize", 11)) or 11))),
+                })
+            normal_sections.append({"heading": heading, "body": body_text, "bodyStyles": body_styles})
     normal_slides = []
     for item in slides:
         if isinstance(item, dict):
@@ -81,12 +91,13 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
         summary_run.italic = data["style"]["italic"]
         for section in data["sections"]:
             doc.add_heading(section["heading"], level=1)
-            for paragraph in section["body"]:
+            for paragraph_index, paragraph in enumerate(section["body"]):
                 paragraph_obj = doc.add_paragraph()
                 run = paragraph_obj.add_run(paragraph)
-                run.bold = data["style"]["bold"]
-                run.italic = data["style"]["italic"]
-                run.font.size = Pt(data["style"]["fontSize"])
+                paragraph_style = section["bodyStyles"][paragraph_index]
+                run.bold = paragraph_style["bold"]
+                run.italic = paragraph_style["italic"]
+                run.font.size = Pt(paragraph_style["fontSize"])
         for table_data in data["tables"]:
             doc.add_heading(table_data["name"], level=2)
             matrix = ([table_data["headers"]] if table_data["headers"] else []) + table_data["rows"]
@@ -134,6 +145,15 @@ def generate_artifacts(*, content: dict[str, Any], formats: list[str], project_n
             sheet = book.create_sheet(title=item["name"] or "Data")
             for row in item["rows"]:
                 sheet.append(row)
+            if sheet.max_row >= 1 and sheet.max_column >= 1:
+                sheet.freeze_panes = "A2"
+                sheet.auto_filter.ref = sheet.dimensions
+                for cell in sheet[1]:
+                    cell.font = cell.font.copy(bold=True)
+                for column_cells in sheet.columns:
+                    column_letter = column_cells[0].column_letter
+                    max_length = max((len(str(cell.value or "")) for cell in column_cells), default=0)
+                    sheet.column_dimensions[column_letter].width = min(max(max_length + 2, 10), 42)
         book.save(path)
         created.append(path)
 
