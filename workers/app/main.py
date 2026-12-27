@@ -443,7 +443,7 @@ async def process_and_generate(raw_payload: str) -> None:
 
     edited_content = payload.get("editedContent")
     research_requested = bool(re.search(
-        r"\\b(research|literature review|references|citations|evidence|studies|научн\\w*|исслед\\w*|источник\\w*|литературн\\w*)\\b",
+        r"\b(research|literature review|references|citations|evidence|studies|научн\w*|исслед\w*|источник\w*|литературн\w*)\b",
         str(payload.get("description", "")),
         flags=re.IGNORECASE,
     )) and not isinstance(edited_content, dict)
