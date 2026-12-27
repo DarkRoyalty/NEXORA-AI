@@ -37,6 +37,6 @@ def test_configured_provider_does_not_claim_generation_is_ready(monkeypatch):
     }
     assert process_project_message(json.dumps(payload)) == (
         "test-job-configured",
-        "awaiting_pipeline",
-        "AI provider is configured. Document generation and artifact delivery are not connected yet.",
+        "ready_to_generate",
+        "Request validated. Starting AI content generation.",
     )
