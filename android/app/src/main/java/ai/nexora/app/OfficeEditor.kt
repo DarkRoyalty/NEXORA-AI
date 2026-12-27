@@ -3,8 +3,6 @@ package ai.nexora.app
 import android.content.Context
 import android.net.Uri
 import android.graphics.Bitmap
-import android.graphics.Paint as NativePaint
-import android.graphics.Typeface
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,10 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.geometry.Offset
@@ -55,7 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +77,7 @@ private fun SlideFreeformCanvas(
     var resizing by remember(slideIndex) { mutableStateOf(false) }
     val currentElements by rememberUpdatedState(elements)
     val currentChange by rememberUpdatedState(onElementChange)
+    val textMeasurer = rememberTextMeasurer()
     val background = Color(0xFFF4F0FF)
     Text(
         if (isRussian) "Холст слайда · перетаскивайте объекты пальцем" else "Slide canvas · drag objects with your finger",
@@ -165,14 +163,18 @@ private fun SlideFreeformCanvas(
                 "rectangle" -> drawRoundRect(fill, Offset(left, top), Size(width, height), androidx.compose.ui.geometry.CornerRadius(5f))
             }
             if (item.optString("type", "text") == "text" || item.optString("text").isNotBlank()) {
-                drawIntoCanvas { canvas ->
-                    val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
-                        color = textColor.toArgb()
-                        textSize = item.optInt("fontSize", 20).coerceIn(8, 72) * 0.62f * scaleX
-                        typeface = if (item.optBoolean("bold", false)) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
-                    }
-                    val label = item.optString("text")
-                    if (label.isNotBlank()) canvas.nativeCanvas.drawText(label.take(90), left + 7f, top + paint.textSize + 5f, paint)
+                val label = item.optString("text")
+                if (label.isNotBlank()) {
+                    drawText(
+                        textMeasurer = textMeasurer,
+                        text = label.take(90),
+                        topLeft = Offset(left + 7f, top + 5f),
+                        style = TextStyle(
+                            color = textColor,
+                            fontSize = item.optInt("fontSize", 20).coerceIn(8, 72).sp,
+                            fontWeight = if (item.optBoolean("bold", false)) FontWeight.Bold else FontWeight.Normal
+                        )
+                    )
                 }
             }
             if (i == selectedIndex) {
