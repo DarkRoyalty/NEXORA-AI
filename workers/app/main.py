@@ -605,6 +605,32 @@ def sign_artifact(
         raise HTTPException(status_code=503, detail="artifact_signing_unavailable")
 
 
+
+class ResearchSearchRequest(BaseModel):
+    query: str
+    limit: int = 8
+
+
+@app.post("/internal/research/search")
+async def internal_research_search(
+    request: ResearchSearchRequest,
+    x_internal_token: str | None = Header(default=None),
+):
+    expected = os.getenv("INTERNAL_API_TOKEN", "")
+    if not expected or not hmac.compare_digest(x_internal_token or "", expected):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    query = " ".join(request.query.split())[:300]
+    if len(query) < 3:
+        raise HTTPException(status_code=400, detail="query_too_short")
+    if not 1 <= request.limit <= 8:
+        raise HTTPException(status_code=400, detail="invalid_limit")
+    try:
+        sources = await search_crossref(query, limit=request.limit)
+        return {"sources": sources, "provider": "Crossref", "metadataOnly": True}
+    except Exception:
+        raise HTTPException(status_code=502, detail="research_provider_unavailable")
+
+
 @app.get("/health")
 def health():
     try:
