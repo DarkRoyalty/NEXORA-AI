@@ -125,6 +125,12 @@ def _validate_edited_content(content: object) -> dict:
                 raise ValueError("Edited document paragraph italic style is invalid")
             if "fontSize" in paragraph_style and (not isinstance(paragraph_style["fontSize"], int) or not 9 <= paragraph_style["fontSize"] <= 24):
                 raise ValueError("Edited document paragraph font size is invalid")
+            if "textColor" in paragraph_style and (not isinstance(paragraph_style["textColor"], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", paragraph_style["textColor"])):
+                raise ValueError("Edited document paragraph text color is invalid")
+            if "alignment" in paragraph_style and paragraph_style["alignment"] not in ("left", "center", "right", "justify"):
+                raise ValueError("Edited document paragraph alignment is invalid")
+            if "underline" in paragraph_style and not isinstance(paragraph_style["underline"], bool):
+                raise ValueError("Edited document paragraph underline style is invalid")
 
     for index, slide in enumerate(content.get("slides", [])):
         if not isinstance(slide, dict):
@@ -145,6 +151,12 @@ def _validate_edited_content(content: object) -> dict:
         for size_key, minimum, maximum in (("titleSize", 18, 48), ("bodySize", 12, 32)):
             if size_key in design and (isinstance(design[size_key], bool) or not isinstance(design[size_key], int) or not minimum <= design[size_key] <= maximum):
                 raise ValueError(f"Edited slide {size_key} is invalid")
+        for boolean_key in ("titleItalic", "bodyBold", "bodyItalic"):
+            if boolean_key in design and not isinstance(design[boolean_key], bool):
+                raise ValueError(f"Edited slide {boolean_key} is invalid")
+        for alignment_key in ("titleAlignment", "bodyAlignment"):
+            if alignment_key in design and design[alignment_key] not in ("left", "center", "right"):
+                raise ValueError(f"Edited slide {alignment_key} is invalid")
         if "layout" in design and design["layout"] not in ("title_content", "title_only", "section_header", "blank"):
             raise ValueError("Edited slide layout is invalid")
         charts = slide.get("charts", [])
