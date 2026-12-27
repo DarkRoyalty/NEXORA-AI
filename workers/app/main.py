@@ -406,6 +406,36 @@ def _validate_edited_content(content: object) -> dict:
                 if color_key in cell_style and (not isinstance(cell_style[color_key], str) or not re.fullmatch(r"[0-9A-Fa-f]{6}", cell_style[color_key])):
                     raise ValueError(f"Edited workbook {color_key} is invalid")
 
+    sources = content.get("sources", [])
+    if not isinstance(sources, list) or len(sources) > 100:
+        raise ValueError("Edited document sources are invalid or exceed the limit")
+    seen_source_dois = set()
+    for source_index, source in enumerate(sources):
+        if not isinstance(source, dict):
+            raise ValueError("Edited document source record is invalid")
+        title = source.get("title", "")
+        doi = source.get("doi", "")
+        url = source.get("url", "")
+        if not isinstance(title, str) or not title.strip() or len(title) > 400:
+            raise ValueError("Edited document source title is invalid")
+        if not isinstance(doi, str) or not re.fullmatch(r"10\\.[0-9]{4,9}/[^\\s]{1,180}", doi):
+            raise ValueError("Edited document source DOI is invalid")
+        if doi.lower() in seen_source_dois:
+            raise ValueError("Edited document contains duplicate source DOIs")
+        seen_source_dois.add(doi.lower())
+        if url != f"https://doi.org/{doi.lower()}":
+            raise ValueError("Edited document source URL does not match its DOI")
+        authors = source.get("authors", [])
+        if not isinstance(authors, list) or len(authors) > 8:
+            raise ValueError("Edited document source authors are invalid")
+        for author in authors:
+            require_text(author, f"sources[{source_index}].author", 100)
+        for key, maximum in (("year", 8), ("containerTitle", 240), ("publisher", 200), ("type", 80), ("verificationProvider", 40)):
+            if key in source:
+                require_text(source[key], f"sources[{source_index}].{key}", maximum)
+        if "metadataVerified" in source and not isinstance(source["metadataVerified"], bool):
+            raise ValueError("Edited document source metadata flag is invalid")
+
     style = content.get("style", {})
     if not isinstance(style, dict):
         raise ValueError("Edited document style must be an object")
