@@ -257,3 +257,67 @@ def test_office_editor_rejects_invalid_cell_data_type_and_alignment():
         }
         with pytest.raises(ValueError, match=message):
             worker_main.process_project_message(json.dumps(payload))
+
+
+
+def test_office_editor_accepts_powerpoint_layout_and_chart_data():
+    payload = {
+        "id": "pptx-chart-edit",
+        "description": "Build an editable presentation chart",
+        "formats": ["PPTX"],
+        "editedContent": {
+            "title": "Quarterly results",
+            "summary": "Revenue overview",
+            "slides": [{
+                "title": "Revenue",
+                "bullets": [],
+                "notes": "Explain the trend",
+                "design": {"layout": "title_only"},
+                "charts": [{
+                    "type": "line",
+                    "title": "Revenue trend",
+                    "categories": ["Q1", "Q2"],
+                    "series": [{"name": "Revenue", "values": [10, 12.5]}],
+                }],
+            }],
+        },
+    }
+    job_id, status, message = worker_main.process_project_message(json.dumps(payload))
+    assert job_id == "pptx-chart-edit"
+    assert status == "ready_to_generate"
+    assert "validated" in message
+
+
+def test_office_editor_rejects_invalid_powerpoint_chart_data():
+    for chart, message in (
+        ({"type": "surface", "categories": ["Q1"], "series": [{"name": "Revenue", "values": [1]}]}, "chart type"),
+        ({"type": "bar", "categories": ["Q1", "Q2"], "series": [{"name": "Revenue", "values": [1]}]}, "chart values"),
+        ({"type": "pie", "categories": ["Q1"], "series": [{"name": "Revenue", "values": [float("nan")]}]}, "chart values"),
+    ):
+        payload = {
+            "id": "pptx-chart-invalid",
+            "description": "Reject malformed chart data",
+            "formats": ["PPTX"],
+            "editedContent": {
+                "title": "Presentation",
+                "summary": "Test",
+                "slides": [{"title": "Chart", "bullets": [], "charts": [chart]}],
+            },
+        }
+        with pytest.raises(ValueError, match=message):
+            worker_main.process_project_message(json.dumps(payload))
+
+
+def test_office_editor_rejects_invalid_powerpoint_layout():
+    payload = {
+        "id": "pptx-layout-invalid",
+        "description": "Reject unsupported layout",
+        "formats": ["PPTX"],
+        "editedContent": {
+            "title": "Presentation",
+            "summary": "Test",
+            "slides": [{"title": "Slide", "bullets": [], "design": {"layout": "custom-xml"}}],
+        },
+    }
+    with pytest.raises(ValueError, match="layout"):
+        worker_main.process_project_message(json.dumps(payload))
