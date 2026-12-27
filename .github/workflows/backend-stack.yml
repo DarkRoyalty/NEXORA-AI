@@ -76,7 +76,20 @@ jobs:
             http://localhost:8080/v1/auth/login)
           test "$login_code" = "200"
           token=$(python -c "import json; print(json.load(open('/tmp/login.json'))['accessToken'])")
- 
+          user_id=$(python -c "import json; print(json.load(open('/tmp/login.json'))['userId'])")
+
+          # Seed one already-verified fixture so collection CRUD is tested without
+          # depending on a live Crossref request in the integration workflow.
+          docker compose exec -T redis redis-cli HSET "nexora:user:$user_id:research-sources" "10.1234/ci-fixture" '{"title":"CI Research Fixture","authors":["NEXORA CI"],"year":"2026","containerTitle":"CI Journal","publisher":"NEXORA","type":"journal-article","doi":"10.1234/ci-fixture","url":"https://doi.org/10.1234/ci-fixture","metadataVerified":true,"verificationProvider":"Crossref"}' >/dev/null
+
+          collection_code=$(curl -sS -o /tmp/collection.json -w "%{http_code}" \
+            -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -d '{"doi":"10.1234/ci-fixture","collection":"AI Education"}' \
+            http://localhost:8080/v1/research/sources/collection)
+          test "$collection_code" = "200"
+          library_json=$(curl -fsS -H "Authorization: Bearer $token" http://localhost:8080/v1/research/sources)
+          echo "$library_json" | python -c "import json,sys; items=json.load(sys.stdin); item=next(x for x in items if x['doi']=='10.1234/ci-fixture'); assert item['collection']=='AI Education'"
+
           research_unauthorized_code=$(curl -sS -o /dev/null -w "%{http_code}" http://localhost:8080/v1/research/sources)
           test "$research_unauthorized_code" = "401"
 
