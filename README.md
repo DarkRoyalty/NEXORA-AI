@@ -76,7 +76,7 @@ Project creation example:
 
 ## Research library
 
-The authenticated Research module searches DOI-backed bibliographic metadata through Crossref. Users can save records into their account library, filter by title, author, year, journal, DOI or collection, and assign saved publications to named collections. Collection assignments are stored per account in Redis.
+The authenticated Research module searches DOI-backed bibliographic metadata through Crossref. Users can save records into their account library, filter by title, author, year, journal, DOI or collection, assign saved publications to named collections, select multiple records for bulk moves or deletion, and merge named collections. Collection assignments are stored per account in Redis. Each editor save embeds its selected source metadata in the immutable `editedContent` snapshot for that project version; later library changes do not rewrite older versions.
 
 The Research library supports BibTeX and RIS import/export:
 - Import accepts pasted BibTeX or RIS text, extracts DOI identifiers, and re-resolves each DOI through Crossref before saving. Imported author/title/year text is not trusted as verified metadata.
@@ -88,6 +88,9 @@ Research endpoints require an authenticated bearer session:
 - `POST /v1/research/sources` — resolve a DOI through Crossref and save its metadata to the account library.
 - `GET /v1/research/sources` — list saved metadata and collection labels.
 - `PUT /v1/research/sources/collection` — assign or clear a collection for a saved DOI.
+- `PUT /v1/research/sources/collections` — move up to 100 saved DOI records into or out of a collection in one request.
+- `POST /v1/research/collections/merge` — merge up to 10 named source collections into one destination collection.
+- `DELETE /v1/research/sources` — remove up to 100 saved DOI records and their collection assignments.
 
 Crossref confirms that a bibliographic metadata record and DOI exist; it does not certify peer-review status, scientific quality or the truth of a publication's conclusions. DOI-backed metadata is not a substitute for reading and evaluating the underlying research.
 
