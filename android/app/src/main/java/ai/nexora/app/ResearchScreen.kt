@@ -58,6 +58,8 @@ fun ResearchScreen(isRussian: Boolean) {
     var savingDoi by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var libraryFilter by rememberSaveable { mutableStateOf("") }
+    var collectionFilter by rememberSaveable { mutableStateOf("") }
+    var sortByYear by rememberSaveable { mutableStateOf(true) }
     var collectionDraft by rememberSaveable { mutableStateOf("") }
     var importText by rememberSaveable { mutableStateOf("") }
     var isImporting by remember { mutableStateOf(false) }
@@ -68,6 +70,17 @@ fun ResearchScreen(isRussian: Boolean) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
+    val visibleSaved = remember(saved, libraryFilter, collectionFilter, sortByYear) {
+        val textNeedle = libraryFilter.trim().lowercase()
+        val collectionNeedle = collectionFilter.trim().lowercase()
+        saved.filter { source ->
+            (textNeedle.isBlank() || listOf(source.title, source.authors.joinToString(" "), source.year, source.containerTitle, source.publisher, source.collection, source.doi).any { it.lowercase().contains(textNeedle) }) &&
+                (collectionNeedle.isBlank() || source.collection.lowercase().contains(collectionNeedle))
+        }.sortedWith(
+            if (sortByYear) compareByDescending<ResearchSourceDto> { it.year.toIntOrNull() ?: 0 }.thenBy { it.title.lowercase() }
+            else compareBy<ResearchSourceDto> { it.title.lowercase() }
+        )
+    }
 
     LaunchedEffect(Unit) {
         runCatching { ResearchApi.saved() }.onSuccess { saved = it }
@@ -175,6 +188,17 @@ fun ResearchScreen(isRussian: Boolean) {
                     colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ResearchPrimary, unfocusedTextColor = ResearchPrimary, focusedBorderColor = ResearchAccent, unfocusedBorderColor = ResearchStroke, cursorColor = ResearchBright, focusedContainerColor = ResearchPanel, unfocusedContainerColor = ResearchPanel)
                 )
                 OutlinedTextField(
+                    value = collectionFilter,
+                    onValueChange = { collectionFilter = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(if (isRussian) "Показать коллекцию (часть названия)" else "Filter collection (partial name)", color = ResearchMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ResearchPrimary, unfocusedTextColor = ResearchPrimary, focusedBorderColor = ResearchAccent, unfocusedBorderColor = ResearchStroke, cursorColor = ResearchBright, focusedContainerColor = ResearchPanel, unfocusedContainerColor = ResearchPanel)
+                )
+                Button(onClick = { sortByYear = !sortByYear }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) {
+                    Text(if (sortByYear) (if (isRussian) "Сортировка: год ↓" else "Sort: year ↓") else (if (isRussian) "Сортировка: название А–Я" else "Sort: title A–Z"))
+                }
+                OutlinedTextField(
                     value = collectionDraft,
                     onValueChange = { collectionDraft = it.take(60) },
                     modifier = Modifier.fillMaxWidth(),
@@ -224,10 +248,7 @@ fun ResearchScreen(isRussian: Boolean) {
                     Text(if (isRussian) "Удалить выбранные (${selectedDois.size})" else "Delete selected (${selectedDois.size})")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { selectedDois = saved.filter { source ->
-                        val needle = libraryFilter.trim().lowercase()
-                        needle.isBlank() || listOf(source.title, source.authors.joinToString(" "), source.year, source.containerTitle, source.publisher, source.collection, source.doi).any { it.lowercase().contains(needle) }
-                    }.map { it.doi }.toSet() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) { Text(if (isRussian) "Выбрать видимые" else "Select visible") }
+                    Button(onClick = { selectedDois = visibleSaved.take(100).map { it.doi }.toSet() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) { Text(if (isRussian) "Выбрать видимые" else "Select visible") }
                     Button(onClick = { selectedDois = emptySet() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ResearchPanel, contentColor = ResearchPrimary)) { Text(if (isRussian) "Снять выбор" else "Clear selection") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -316,31 +337,35 @@ fun ResearchScreen(isRussian: Boolean) {
                 }
             }
         } else {
-            items(saved.filter { source ->
-                val needle = libraryFilter.trim().lowercase()
-                needle.isBlank() || listOf(source.title, source.authors.joinToString(" "), source.year, source.containerTitle, source.publisher, source.collection, source.doi).any { it.lowercase().contains(needle) }
-            }, key = { "saved-${it.doi}" }) { source ->
-                ResearchSourceCard(
-                    source = source,
-                    isRussian = isRussian,
-                    actionLabel = if (collectionDraft.isBlank()) (if (isRussian) "Открыть DOI ↗" else "Open DOI ↗") else (if (isRussian) "В коллекцию: $collectionDraft" else "Add to: $collectionDraft"),
-                    onAction = {
-                        if (collectionDraft.isBlank()) runCatching { uriHandler.openUri(source.url) }
-                        else scope.launch {
-                            runCatching { ResearchApi.setCollection(source.doi, collectionDraft.trim()); saved = ResearchApi.saved() }
-                                .onSuccess { message = if (isRussian) "Коллекция обновлена." else "Collection updated." }
-                                .onFailure { message = it.message ?: "Collection update failed" }
-                        }
-                    },
-                    onOpen = { runCatching { uriHandler.openUri(source.url) } },
-                    isSelected = source.doi in selectedDois,
-                    onSelect = {
-                        if (source.doi in selectedDois) selectedDois = selectedDois - source.doi
-                        else if (selectedDois.size < 100) selectedDois = selectedDois + source.doi
-                        else message = if (isRussian) "За одну операцию можно выбрать не более 100 публикаций." else "Select up to 100 sources per operation."
+            visibleSaved.groupBy { it.collection.ifBlank { if (isRussian) "Без коллекции" else "Unassigned" } }
+                .toSortedMap()
+                .forEach { (collectionName, sourcesInCollection) ->
+                    item(key = "saved-group-$collectionName") {
+                        ResearchSectionTitle(collectionName.uppercase(), sourcesInCollection.size.toString())
                     }
-                )
-            }
+                    items(sourcesInCollection, key = { "saved-${it.doi}" }) { source ->
+                        ResearchSourceCard(
+                            source = source,
+                            isRussian = isRussian,
+                            actionLabel = if (collectionDraft.isBlank()) (if (isRussian) "Открыть DOI ↗" else "Open DOI ↗") else (if (isRussian) "В коллекцию: $collectionDraft" else "Add to: $collectionDraft"),
+                            onAction = {
+                                if (collectionDraft.isBlank()) runCatching { uriHandler.openUri(source.url) }
+                                else scope.launch {
+                                    runCatching { ResearchApi.setCollection(source.doi, collectionDraft.trim()); saved = ResearchApi.saved() }
+                                        .onSuccess { message = if (isRussian) "Коллекция обновлена." else "Collection updated." }
+                                        .onFailure { message = it.message ?: "Collection update failed" }
+                                }
+                            },
+                            onOpen = { runCatching { uriHandler.openUri(source.url) } },
+                            isSelected = source.doi in selectedDois,
+                            onSelect = {
+                                if (source.doi in selectedDois) selectedDois = selectedDois - source.doi
+                                else if (selectedDois.size < 100) selectedDois = selectedDois + source.doi
+                                else message = if (isRussian) "За одну операцию можно выбрать не более 100 публикаций." else "Select up to 100 sources per operation."
+                            }
+                        )
+                    }
+                }
         }
         item {
             Text(
