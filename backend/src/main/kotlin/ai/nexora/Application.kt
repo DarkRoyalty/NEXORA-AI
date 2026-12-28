@@ -887,12 +887,13 @@ fun main() {
                         }
                     }
                     call.respond(mapOf("updated" to counts.first, "missing" to counts.second, "collection" to collection))
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    System.err.println("Research bulk collection failed: ${error.javaClass.simpleName}: ${error.message}")
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
                 }
             }
 
-            post("/v1/research/collections/merge") {
+            post("/v1/research/collections/merge")
                 val token = call.bearerToken()
                 val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
                 if (user == null) {
