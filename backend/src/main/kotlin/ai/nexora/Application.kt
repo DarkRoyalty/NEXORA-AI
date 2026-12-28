@@ -893,7 +893,7 @@ fun main() {
                 }
             }
 
-            post("/v1/research/collections/merge")
+            post("/v1/research/collections/merge") {
                 val token = call.bearerToken()
                 val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
                 if (user == null) {
