@@ -60,7 +60,9 @@ data class ProjectVersion(
     val status: String,
     val message: String,
     val createdAt: String,
-    val isCurrent: Boolean
+    val isCurrent: Boolean,
+    val usageAvailable: Boolean = false,
+    val providerUsage: JsonElement? = null
 )
 
 @Serializable
@@ -69,7 +71,9 @@ data class GenerationEvent(
     val message: String,
     val createdAt: String,
     val errorCode: String? = null,
-    val attempt: Int? = null
+    val attempt: Int? = null,
+    val usageAvailable: Boolean = false,
+    val providerUsage: JsonElement? = null
 )
 
 @Serializable
@@ -702,7 +706,10 @@ fun main() {
                                 status = fields["status"] ?: "unknown",
                                 message = fields["message"] ?: "",
                                 createdAt = fields["createdAt"] ?: "",
-                                isCurrent = versionId == currentId
+                                isCurrent = versionId == currentId,
+                                usageAvailable = fields["usageAvailable"] == "true",
+                                providerUsage = fields["providerUsage"]?.takeIf { it.isNotBlank() }
+                                    ?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
                             )
                         }
                     }
@@ -875,7 +882,13 @@ fun main() {
                                     runCatching { json.decodeFromString<GenerationEvent>(event) }.getOrNull()
                                 }
                             }
-                        }.getOrDefault(emptyList()),
+                        }.getOrDefault(emptyList()).map { event ->
+                            if (event.status == "completed" || event.status == "failed") event.copy(
+                                usageAvailable = fields["usageAvailable"] == "true",
+                                providerUsage = fields["providerUsage"]?.takeIf { it.isNotBlank() }
+                                    ?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
+                            ) else event
+                        },
                         rootProjectId = fields["rootProjectId"] ?: id,
                         versionNumber = fields["versionNumber"]?.toIntOrNull() ?: 1,
                         sourceVersionId = fields["sourceVersionId"],
