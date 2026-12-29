@@ -20,6 +20,12 @@ The Redis list queue uses a pending list and a processing list. A worker atomica
 
 The worker does not silently substitute mock AI content. If the provider is not configured, new AI-generation jobs remain in `awaiting_provider`. Edited-content rebuilds can run without an AI provider.
 
+## Retry and failure behavior
+
+Transient network/provider timeouts, provider HTTP 408/425/429/5xx responses, Redis connectivity errors, and transient S3 failures are retried up to three total attempts. Retry delivery is scheduled with a bounded 2-second then 4-second delay; the current single worker pauses during that short backoff. A Redis Lua script atomically removes the current processing delivery, queues the next attempt, and records the retry state so a crash cannot lose the job between acknowledgement and requeue.
+
+Permanent request/provider validation errors and non-retryable provider or storage rejections fail without retry. The worker stores a safe `errorCode`, attempt count, and user-facing message; raw exception text, provider response bodies, credentials, and internal endpoints are not exposed. The authenticated project-status response exposes the error code and attempt count, and history retains the retry/failure event. On terminal failure, any artifact objects already recorded for that job are deleted and their manifest metadata is cleared. Already-terminal deliveries are acknowledged safely after recovery.
+
 ## AI gateway configuration
 
 The gateway is configured only in the worker environment:
@@ -37,8 +43,8 @@ The current worker flow does not yet implement the complete commercial workflow 
 
 - Pre-generation cost estimates and explicit user confirmation.
 - Credit reservation/settlement and cost confirmation remain future work. API job creation and project-version creation now support request-level idempotency through the `Idempotency-Key` header. Keys are scoped to the authenticated user and operation, bound to a normalized request fingerprint, and retained for 24 hours. Reusing a key with the same payload returns the original job; reusing it with a different payload returns HTTP 409. Redis Lua scripts atomically persist the job/version metadata, enqueue the worker message and save the idempotency mapping. The Android `ProjectApi` generates one UUID per create action, sends it in the header, and reuses it for one automatic retry after a transport-level I/O failure. Other clients should likewise reuse the same key when retrying a request; without the header, each request is treated as new.
-- Per-stage actionable error details exposed safely to the client.
-- Retry policy and cleanup/refund handling for partially completed jobs.
+- Stage-specific UI guidance and operator diagnostics beyond the safe status/error codes and retry history now exposed by the API.
+- Credit reservation, settlement and refunds remain future work because no credit ledger is implemented yet.
 - Periodic storage audits remain future work. Upload-time and download-time verification now check remote byte length and streamed SHA-256 against the generated manifest.
 - End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
 - Operational limits, provider usage accounting, observability and alerting.
