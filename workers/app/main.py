@@ -40,27 +40,46 @@ def _max_prompt_chars() -> int:
     return value
 
 
+_PERSIST_USAGE_SCRIPT = """
+local fields = {'prompt_tokens', 'completion_tokens', 'total_tokens'}
+local usage = {}
+local changed = false
+for i = 1, 3 do
+    local present = ARGV[(i - 1) * 2 + 1]
+    local value = ARGV[(i - 1) * 2 + 2]
+    if present == '1' then
+        local total = redis.call('HINCRBY', KEYS[1], fields[i], tonumber(value))
+        redis.call('HINCRBY', KEYS[2], 'provider_' .. fields[i], tonumber(value))
+        usage[fields[i]] = total
+        changed = true
+    else
+        local existing = redis.call('HGET', KEYS[1], fields[i])
+        if existing then usage[fields[i]] = tonumber(existing) end
+    end
+end
+if changed then
+    redis.call('HSET', KEYS[1], 'usageAvailable', 'true', 'providerUsage', cjson.encode(usage))
+    redis.call('HINCRBY', KEYS[2], 'provider_usage_reports', 1)
+elseif not redis.call('HGET', KEYS[1], 'usageAvailable') then
+    redis.call('HSET', KEYS[1], 'usageAvailable', 'false', 'providerUsage', '')
+end
+return changed and 1 or 0
+"""
+
+
 def _persist_provider_usage(job_id: str, usage: dict[str, int] | None) -> None:
-    if not usage:
-        redis_client.hset(f"nexora:job:{job_id}", mapping={
-            "usageAvailable": "false",
-            "providerUsage": "",
-        })
-        return
-    mapping = {
-        "usageAvailable": "true",
-        "providerUsage": json.dumps(usage, separators=(",", ":"), sort_keys=True),
-    }
+    values: list[str] = []
     for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
-        if field in usage:
-            mapping[field] = str(usage[field])
-    pipe = redis_client.pipeline()
-    pipe.hset(f"nexora:job:{job_id}", mapping=mapping)
-    for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
-        if field in usage:
-            pipe.hincrby(METRICS_KEY, f"provider_{field}", usage[field])
-    pipe.hincrby(METRICS_KEY, "provider_usage_reports", 1)
-    pipe.execute()
+        present = usage is not None and field in usage
+        values.extend(("1" if present else "0", str(usage[field]) if present else "0"))
+    redis_client.eval(
+        _PERSIST_USAGE_SCRIPT,
+        2,
+        f"nexora:job:{job_id}",
+        METRICS_KEY,
+        *values,
+    )
+
 redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
 def _set_job_state(
