@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 from app.ai_gateway import AIGateway, AISettings, provider_status
-from app.artifact_store import create_download_url, upload_artifacts, validate_artifact_key
+from app.artifact_store import create_download_url, delete_artifacts, upload_artifacts, validate_artifact_key
 from app.generation_pipeline import generate_artifacts
 from app.research_sources import attach_research_sources, search_crossref
 
@@ -576,15 +576,24 @@ async def process_and_generate(raw_payload: str) -> None:
             raise RuntimeError("No output files were generated")
         artifacts = await asyncio.to_thread(upload_artifacts, job_id, paths)
 
-    await asyncio.to_thread(
-        redis_client.hset, f"nexora:job:{job_id}",
-        mapping={
-            "artifacts": json.dumps(artifacts, ensure_ascii=False),
-        },
-    )
-    root_project_id = payload.get("rootProjectId") or job_id
-    version_number = int(payload.get("versionNumber") or 1)
-    await asyncio.to_thread(_mark_current_version, root_project_id, job_id, version_number)
+    try:
+        await asyncio.to_thread(
+            redis_client.hset, f"nexora:job:{job_id}",
+            mapping={
+                "artifacts": json.dumps(artifacts, ensure_ascii=False),
+            },
+        )
+        root_project_id = payload.get("rootProjectId") or job_id
+        version_number = int(payload.get("versionNumber") or 1)
+        await asyncio.to_thread(_mark_current_version, root_project_id, job_id, version_number)
+    except Exception:
+        # Do not leave downloadable objects behind when durable job/version
+        # metadata could not be committed.
+        with suppress(Exception):
+            await asyncio.to_thread(delete_artifacts, artifacts)
+        with suppress(Exception):
+            await asyncio.to_thread(redis_client.hdel, f"nexora:job:{job_id}", "artifacts")
+        raise
     await asyncio.to_thread(_set_job_state, job_id, "completed", "Documents generated and stored. Download links are issued on demand and expire after five minutes.")
 
 
