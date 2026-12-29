@@ -164,6 +164,9 @@ data class ResearchBulkCollectionResponse(val updated: Int, val missing: Int, va
 @Serializable
 data class ResearchMergeCollectionsResponse(val moved: Int, val destination: String)
 
+@Serializable
+data class ResearchDeleteResponse(val deleted: Long, val requested: Int)
+
 private fun requestResearchSources(query: String, limit: Int = 8): JsonArray {
     val baseUrl = System.getenv("WORKERS_INTERNAL_URL") ?: "http://localhost:8090"
     val internalToken = System.getenv("INTERNAL_API_TOKEN")?.takeIf { it.isNotBlank() }
@@ -958,7 +961,7 @@ fun main() {
                             count
                         }
                     }
-                    call.respond(mapOf("deleted" to deleted, "requested" to dois.size))
+                    call.respond(ResearchDeleteResponse(deleted, dois.size))
                 } catch (_: Exception) {
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
                 }
