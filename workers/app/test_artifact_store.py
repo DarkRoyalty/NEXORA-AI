@@ -146,3 +146,25 @@ def test_upload_artifacts_rolls_back_when_storage_integrity_check_fails(tmp_path
         artifact_store.upload_artifacts("job-integrity", [first])
 
     assert client.deleted == [("nexora-dev", "projects/job-integrity/report.pdf")]
+
+
+def test_delete_artifacts_removes_only_validated_project_objects(monkeypatch):
+    client = FakeS3()
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+    monkeypatch.setenv("S3_BUCKET", "nexora-test")
+
+    artifact_store.delete_artifacts([
+        {"name": "report.pdf", "key": "projects/job-cleanup/report.pdf"},
+        {"name": "slides.pptx", "key": "projects/job-cleanup/slides.pptx"},
+    ])
+
+    assert client.deleted == [
+        ("nexora-test", "projects/job-cleanup/report.pdf"),
+        ("nexora-test", "projects/job-cleanup/slides.pptx"),
+    ]
+
+
+def test_delete_artifacts_rejects_unsafe_keys_before_storage(monkeypatch):
+    monkeypatch.setattr(artifact_store, "_client", lambda: pytest.fail("storage client must not be created"))
+    with pytest.raises(ValueError, match="artifact key"):
+        artifact_store.delete_artifacts([{"key": "projects/../outside.pdf"}])
