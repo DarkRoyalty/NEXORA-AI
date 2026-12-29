@@ -15,7 +15,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 from app.ai_gateway import AIGateway, AISettings, provider_status
-from app.artifact_store import create_download_url, delete_artifacts, upload_artifacts, validate_artifact_key
+from app.artifact_store import create_download_url, delete_artifacts, upload_artifacts, validate_artifact_key, verify_artifact_integrity
 from app.generation_pipeline import generate_artifacts
 from app.research_sources import attach_research_sources, search_crossref
 
@@ -688,6 +688,8 @@ app = FastAPI(title="NEXORA Workers", version="0.3.0", lifespan=lifespan)
 
 class SignArtifactRequest(BaseModel):
     key: str
+    expected_size_bytes: int
+    expected_sha256: str
 
 
 @app.post("/internal/artifacts/sign")
@@ -700,8 +702,11 @@ def sign_artifact(
         raise HTTPException(status_code=401, detail="unauthorized")
     try:
         validate_artifact_key(request.key)
+        verify_artifact_integrity(request.key, request.expected_size_bytes, request.expected_sha256)
     except ValueError:
-        raise HTTPException(status_code=400, detail="invalid_artifact_key")
+        raise HTTPException(status_code=400, detail="invalid_artifact_manifest")
+    except Exception:
+        raise HTTPException(status_code=409, detail="artifact_integrity_check_failed")
     try:
         return {"downloadUrl": create_download_url(request.key, expires_in=300)}
     except Exception:
