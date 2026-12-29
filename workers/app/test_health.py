@@ -70,6 +70,54 @@ def test_artifact_signing_requires_internal_token(monkeypatch):
         assert error.status_code == 401
 
 
+
+def test_artifact_stream_requires_internal_token(monkeypatch):
+    from app.main import StreamArtifactRequest, stream_artifact
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "stream-secret")
+    with pytest.raises(HTTPException) as error:
+        stream_artifact(
+            StreamArtifactRequest(
+                key="projects/job-1/report.pdf",
+                expected_size_bytes=4,
+                expected_sha256="a" * 64,
+            ),
+            x_internal_token="wrong",
+        )
+    assert error.value.status_code == 401
+
+
+def test_artifact_stream_returns_only_verified_staged_bytes(monkeypatch):
+    import asyncio
+    from io import BytesIO
+    from app.main import StreamArtifactRequest, stream_artifact
+
+    payload = b"safe document bytes"
+    staged = BytesIO(payload)
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "stream-secret")
+    monkeypatch.setattr(
+        worker_main,
+        "prepare_verified_artifact_download",
+        lambda key, size, digest: (staged, "application/pdf"),
+    )
+    response = stream_artifact(
+        StreamArtifactRequest(
+            key="projects/job-1/report.pdf",
+            expected_size_bytes=len(payload),
+            expected_sha256="a" * 64,
+        ),
+        x_internal_token="stream-secret",
+    )
+
+    async def read_body():
+        return b"".join([chunk async for chunk in response.body_iterator])
+
+    assert asyncio.run(read_body()) == payload
+    assert response.headers["content-length"] == str(len(payload))
+    assert response.headers["cache-control"] == "no-store"
+    assert "report.pdf" in response.headers["content-disposition"]
+
+
 def test_artifact_signing_rejects_keys_outside_project_prefix(monkeypatch):
     from app.main import SignArtifactRequest, sign_artifact
 
