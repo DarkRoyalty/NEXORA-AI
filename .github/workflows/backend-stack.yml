@@ -188,6 +188,12 @@ jobs:
           test "$generated_download_code" = "200"
           generated_download_url=$(python -c "import json; print(json.load(open('/tmp/generated-download.json'))['downloadUrl'])")
           curl -fsS "$generated_download_url" -o /tmp/nexora-generated.docx
+          # Also verify the owner-authenticated API streaming route. The client
+          # does not need a public S3 URL or a second credential to download.
+          curl -fsS -H "Authorization: Bearer $token" \
+            "http://localhost:8080/v1/projects/$version_id/artifacts/0/download" \
+            -o /tmp/nexora-generated-stream.docx
+          cmp /tmp/nexora-generated.docx /tmp/nexora-generated-stream.docx
           python - <<'PY'
           import zipfile
           from xml.etree import ElementTree
