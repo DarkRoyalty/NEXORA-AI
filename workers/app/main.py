@@ -7,6 +7,8 @@ import hmac
 import hashlib
 import mimetypes
 import tempfile
+import traceback
+import logging
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -25,6 +27,7 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
 PROCESSING_QUEUE_KEY = "nexora:jobs:processing"
 MAX_JOB_ATTEMPTS = 3
+logger = logging.getLogger("nexora.worker")
 METRICS_KEY = "nexora:metrics:generation"
 DEFAULT_MAX_PROMPT_CHARS = 180_000
 
@@ -827,6 +830,9 @@ async def queue_worker() -> None:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                frames = traceback.extract_tb(exc.__traceback__)
+                trace = " -> ".join(f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}" for frame in frames[-6:])
+                logger.error("Generation job failed: job_id=%s exception_type=%s trace=%s", job_id or "unknown", type(exc).__name__, trace)
                 try:
                     if job_id is None:
                         payload = json.loads(raw_payload)
