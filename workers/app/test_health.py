@@ -1387,3 +1387,63 @@ def test_project_message_rejects_oversized_description():
     payload = {"id": "too-large-description", "description": "x" * 12_001, "formats": ["DOCX"]}
     with pytest.raises(ValueError, match="12000-character limit"):
         process_project_message(json.dumps(payload))
+
+
+
+def test_provider_usage_is_accumulated_across_attempts(monkeypatch):
+    from app.main import _persist_provider_usage, METRICS_KEY
+
+    class FakeRedis:
+        def __init__(self):
+            self.hashes = {}
+
+        def eval(self, script, numkeys, job_key, metrics_key, *args):
+            assert numkeys == 2
+            assert metrics_key == METRICS_KEY
+            job = self.hashes.setdefault(job_key, {})
+            metrics = self.hashes.setdefault(metrics_key, {})
+            fields = ("prompt_tokens", "completion_tokens", "total_tokens")
+            changed = False
+            for index, field in enumerate(fields):
+                present, raw = args[index * 2:index * 2 + 2]
+                if present == "1":
+                    job[field] = str(int(job.get(field, "0")) + int(raw))
+                    metrics["provider_" + field] = str(int(metrics.get("provider_" + field, "0")) + int(raw))
+                    changed = True
+            if changed:
+                job["usageAvailable"] = "true"
+                job["providerUsage"] = json.dumps({field: int(job[field]) for field in fields if field in job})
+                metrics["provider_usage_reports"] = str(int(metrics.get("provider_usage_reports", "0")) + 1)
+            elif "usageAvailable" not in job:
+                job["usageAvailable"] = "false"
+                job["providerUsage"] = ""
+            return int(changed)
+
+    fake = FakeRedis()
+    monkeypatch.setattr(worker_main, "redis_client", fake)
+    _persist_provider_usage("usage-job", {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120})
+    _persist_provider_usage("usage-job", {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60})
+    job = fake.hashes["nexora:job:usage-job"]
+    assert job["usageAvailable"] == "true"
+    assert json.loads(job["providerUsage"]) == {
+        "prompt_tokens": 150, "completion_tokens": 30, "total_tokens": 180
+    }
+    assert fake.hashes[METRICS_KEY]["provider_total_tokens"] == "180"
+
+
+def test_missing_usage_does_not_erase_usage_from_prior_attempt(monkeypatch):
+    from app.main import _persist_provider_usage
+
+    class FakeRedis:
+        def __init__(self):
+            self.job = {"usageAvailable": "true", "providerUsage": '{"total_tokens":7}', "total_tokens": "7"}
+
+        def eval(self, script, numkeys, job_key, metrics_key, *args):
+            assert all(args[index] == "0" for index in (0, 2, 4))
+            assert self.job["usageAvailable"] == "true"
+            return 0
+
+    fake = FakeRedis()
+    monkeypatch.setattr(worker_main, "redis_client", fake)
+    _persist_provider_usage("usage-job", None)
+    assert fake.job["providerUsage"] == '{"total_tokens":7}'
