@@ -44,7 +44,7 @@ class FakeS3:
     def get_object(self, *, Bucket, Key):
         data = self.object_data[(Bucket, Key)]
         if Key == self.corrupt_content_for:
-            data = data + b"corrupt"
+            data = (b"X" + data[1:]) if data else b"X"
         return {"Body": BytesIO(data), "ContentLength": len(data), "ContentType": "application/pdf"}
 
     def delete_object(self, *, Bucket, Key):
