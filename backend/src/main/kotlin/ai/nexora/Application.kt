@@ -780,12 +780,18 @@ fun main() {
                     call.respond(HttpStatusCode.NotFound, mapOf("error" to "artifact_not_found"))
                     return@get
                 }
-                val manifest = runCatching { json.parseToJsonElement(fields["artifactManifest"] ?: "[]").jsonArray }.getOrNull()
+                val manifestObject = runCatching {
+                    json.parseToJsonElement(fields["artifactManifest"] ?: "{}").jsonObject
+                }.getOrNull()
+                val manifest = manifestObject?.get("artifacts")?.let { runCatching { it.jsonArray }.getOrNull() }
                 val manifestArtifact = manifest?.getOrNull(index)?.let { runCatching { it.jsonObject }.getOrNull() }
+                val manifestJobId = manifestObject?.get("jobId")?.jsonPrimitive?.content
+                val manifestAlgorithm = manifestObject?.get("algorithm")?.jsonPrimitive?.content
                 val manifestKey = manifestArtifact?.get("key")?.jsonPrimitive?.content
                 val expectedSizeBytes = manifestArtifact?.get("sizeBytes")?.jsonPrimitive?.content?.toLongOrNull()
                 val expectedSha256 = manifestArtifact?.get("sha256")?.jsonPrimitive?.content
-                if (manifestKey != key || expectedSizeBytes == null || expectedSizeBytes < 0 ||
+                if (manifestJobId != id || manifestAlgorithm != "sha256" || manifestKey != key ||
+                    expectedSizeBytes == null || expectedSizeBytes < 0 ||
                     expectedSha256 == null || !expectedSha256.matches(Regex("[0-9a-f]{64}"))) {
                     call.respond(HttpStatusCode.Conflict, mapOf("error" to "artifact_integrity_metadata_missing"))
                     return@get
