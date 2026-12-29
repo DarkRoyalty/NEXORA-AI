@@ -902,6 +902,17 @@ def test_generation_persists_artifacts_and_marks_project_version(monkeypatch, tm
         "name": "report.docx",
         "key": "projects/version-job-2/report.docx",
     }]
+    manifest = json.loads(stored["artifactManifest"])
+    assert manifest["schemaVersion"] == 1
+    assert manifest["jobId"] == "version-job-2"
+    assert manifest["algorithm"] == "sha256"
+    assert manifest["artifacts"] == [{
+        "name": "report.docx",
+        "key": "projects/version-job-2/report.docx",
+        "sizeBytes": len(b"test-docx"),
+        "sha256": __import__("hashlib").sha256(b"test-docx").hexdigest(),
+        "contentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }]
     assert states[-1][0] == "completed"
     assert version_updates == [("project-root-1", "version-job-2", 2)]
     assert events.index(("version", "version-job-2")) < events.index(("state", "completed"))
@@ -964,6 +975,7 @@ def test_generation_rolls_back_uploaded_files_when_version_commit_fails(monkeypa
         "key": "projects/version-rollback-1/report.docx",
     }]
     assert "artifacts" not in fake_redis.hashes["nexora:job:version-rollback-1"]
+    assert "artifactManifest" not in fake_redis.hashes["nexora:job:version-rollback-1"]
 
 
 def test_recover_processing_jobs_requeues_interrupted_work(monkeypatch):
