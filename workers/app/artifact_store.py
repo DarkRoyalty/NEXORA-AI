@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import hashlib
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlparse
@@ -92,6 +93,20 @@ def upload_artifacts(job_id: str, paths: list[Path]) -> list[dict[str, str]]:
             stored = client.head_object(Bucket=bucket, Key=key)
             if stored.get("ContentLength") != path.stat().st_size:
                 raise RuntimeError(f"Stored artifact integrity check failed: {path.name}")
+            remote = client.get_object(Bucket=bucket, Key=key)
+            remote_digest = hashlib.sha256()
+            body = remote["Body"]
+            try:
+                for chunk in iter(lambda: body.read(1024 * 1024), b""):
+                    remote_digest.update(chunk)
+            finally:
+                body.close()
+            local_digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    local_digest.update(chunk)
+            if remote_digest.digest() != local_digest.digest():
+                raise RuntimeError(f"Stored artifact SHA-256 verification failed: {path.name}")
     except Exception:
         for artifact in result:
             with suppress(Exception):
