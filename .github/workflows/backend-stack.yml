@@ -41,12 +41,19 @@ jobs:
           AI_BASE_URL=
           AI_MODEL=
           AI_API_KEY=
+          AI_MAX_PROMPT_CHARS=180000
+          AI_MAX_OUTPUT_TOKENS=8192
+          AI_OUTPUT_TOKEN_PARAMETER=max_tokens
+          AI_TIMEOUT_SECONDS=90
           INTERNAL_API_TOKEN=ci-internal-token-not-for-production
           EOF
       - name: Validate Compose configuration
         run: docker compose config -q
       - name: Build and start the full stack
         run: docker compose up --build -d
+      - name: Verify worker AI configuration is passed through Compose
+        run: |
+          docker compose exec -T workers python -c "import os; assert os.environ['AI_MAX_PROMPT_CHARS']=='180000'; assert os.environ['AI_MAX_OUTPUT_TOKENS']=='8192'; assert os.environ['AI_OUTPUT_TOKEN_PARAMETER']=='max_tokens'; assert os.environ['AI_TIMEOUT_SECONDS']=='90'"
       - name: Wait for API and worker readiness
         run: |
           for attempt in $(seq 1 60); do
