@@ -644,6 +644,13 @@ async def process_and_generate(raw_payload: str) -> None:
 
 def _classify_generation_error(exc: Exception) -> tuple[bool, str, str]:
     """Return retryability, a safe public error code, and a user-facing message."""
+    if isinstance(exc, ClientError):
+        response = exc.response or {}
+        status = response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
+        code = response.get("Error", {}).get("Code", "")
+        if status >= 500 or code in ("SlowDown", "Throttling", "RequestTimeout", "InternalError", "ServiceUnavailable"):
+            return True, "storage_temporarily_unavailable", "File storage is temporarily unavailable. The task will retry automatically."
+        return False, "storage_request_rejected", "File storage rejected the operation. Please contact support if it persists."
     if isinstance(exc, (httpx.TimeoutException, httpx.TransportError, redis.RedisError, BotoCoreError, OSError)):
         if isinstance(exc, BotoCoreError):
             return True, "storage_temporarily_unavailable", "File storage is temporarily unavailable. The task will retry automatically."
@@ -655,13 +662,6 @@ def _classify_generation_error(exc: Exception) -> tuple[bool, str, str]:
         if code in (408, 425, 429) or code >= 500:
             return True, "provider_temporarily_unavailable", "The AI provider is temporarily unavailable or rate-limiting requests. The task will retry automatically."
         return False, "provider_request_rejected", "The AI provider rejected the request. Check the task settings and try again."
-    if isinstance(exc, ClientError):
-        response = exc.response or {}
-        status = response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
-        code = response.get("Error", {}).get("Code", "")
-        if status >= 500 or code in ("SlowDown", "Throttling", "RequestTimeout", "InternalError", "ServiceUnavailable"):
-            return True, "storage_temporarily_unavailable", "File storage is temporarily unavailable. The task will retry automatically."
-        return False, "storage_request_rejected", "File storage rejected the operation. Please contact support if it persists."
     return False, "generation_failed", "Generation could not be completed. Review the request and try again."
 
 
@@ -730,6 +730,7 @@ async def queue_worker() -> None:
             if not raw_payload:
                 continue
             handled = False
+            already_acknowledged = False
             job_id = None
             try:
                 payload = json.loads(raw_payload)
@@ -766,6 +767,7 @@ async def queue_worker() -> None:
                                 error_code, public_message,
                             )
                             if handled:
+                                already_acknowledged = True
                                 await asyncio.sleep(min(2 ** next_attempt, 8))
                         else:
                             await asyncio.to_thread(
@@ -778,7 +780,7 @@ async def queue_worker() -> None:
                     # If status persistence or cleanup fails, retain the processing
                     # delivery so startup recovery can safely redeliver it.
                     handled = False
-            if handled:
+            if handled and not already_acknowledged:
                 await asyncio.to_thread(redis_client.lrem, PROCESSING_QUEUE_KEY, 1, raw_payload)
         except asyncio.CancelledError:
             raise
