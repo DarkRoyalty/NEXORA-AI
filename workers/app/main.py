@@ -11,6 +11,8 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import redis
+import httpx
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
@@ -22,15 +24,34 @@ from app.research_sources import attach_research_sources, search_crossref
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
 PROCESSING_QUEUE_KEY = "nexora:jobs:processing"
+MAX_JOB_ATTEMPTS = 3
 redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
-def _set_job_state(job_id: str, status: str, message: str) -> None:
-    redis_client.hset(f"nexora:job:{job_id}", mapping={"status": status, "message": message})
+def _set_job_state(
+    job_id: str,
+    status: str,
+    message: str,
+    *,
+    error_code: str | None = None,
+    attempt: int | None = None,
+) -> None:
+    mapping = {"status": status, "message": message}
+    if error_code is not None:
+        mapping["errorCode"] = error_code
+    elif status not in ("failed", "retrying"):
+        mapping["errorCode"] = ""
+    if attempt is not None:
+        mapping["attempt"] = str(attempt)
+    redis_client.hset(f"nexora:job:{job_id}", mapping=mapping)
     event = {
         "status": status,
         "message": message,
         "createdAt": datetime.now(timezone.utc).isoformat(),
     }
+    if error_code is not None:
+        event["errorCode"] = error_code
+    if attempt is not None:
+        event["attempt"] = attempt
     pipe = redis_client.pipeline()
     pipe.lpush(f"nexora:job:{job_id}:history", json.dumps(event, ensure_ascii=False))
     pipe.ltrim(f"nexora:job:{job_id}:history", 0, 49)
@@ -620,6 +641,74 @@ async def process_and_generate(raw_payload: str) -> None:
     await asyncio.to_thread(_set_job_state, job_id, "completed", "Documents generated and stored. Download links are issued on demand and expire after five minutes.")
 
 
+
+def _classify_generation_error(exc: Exception) -> tuple[bool, str, str]:
+    """Return retryability, a safe public error code, and a user-facing message."""
+    if isinstance(exc, (httpx.TimeoutException, httpx.TransportError, redis.RedisError, BotoCoreError, OSError)):
+        if isinstance(exc, BotoCoreError):
+            return True, "storage_temporarily_unavailable", "File storage is temporarily unavailable. The task will retry automatically."
+        if isinstance(exc, redis.RedisError):
+            return True, "queue_temporarily_unavailable", "Temporary queue storage issue. The task will retry automatically."
+        return True, "provider_or_network_unavailable", "A temporary network or provider issue occurred. The task will retry automatically."
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if code in (408, 425, 429) or code >= 500:
+            return True, "provider_temporarily_unavailable", "The AI provider is temporarily unavailable or rate-limiting requests. The task will retry automatically."
+        return False, "provider_request_rejected", "The AI provider rejected the request. Check the task settings and try again."
+    if isinstance(exc, ClientError):
+        response = exc.response or {}
+        status = response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
+        code = response.get("Error", {}).get("Code", "")
+        if status >= 500 or code in ("SlowDown", "Throttling", "RequestTimeout", "InternalError", "ServiceUnavailable"):
+            return True, "storage_temporarily_unavailable", "File storage is temporarily unavailable. The task will retry automatically."
+        return False, "storage_request_rejected", "File storage rejected the operation. Please contact support if it persists."
+    return False, "generation_failed", "Generation could not be completed. Review the request and try again."
+
+
+def _requeue_for_retry(
+    raw_payload: str,
+    next_payload: str,
+    job_id: str,
+    attempt: int,
+    error_code: str,
+    message: str,
+) -> bool:
+    """Atomically acknowledge the current delivery and enqueue its next attempt."""
+    script = """
+    local removed = redis.call('LREM', KEYS[1], 1, ARGV[1])
+    if removed > 0 then
+        redis.call('LPUSH', KEYS[2], ARGV[2])
+        redis.call('HSET', KEYS[3], 'status', 'retrying', 'message', ARGV[4],
+            'errorCode', ARGV[5], 'attempt', ARGV[3])
+        local event = cjson.encode({
+            status = 'retrying', message = ARGV[4], errorCode = ARGV[5],
+            attempt = tonumber(ARGV[3]), createdAt = ARGV[6]
+        })
+        redis.call('LPUSH', KEYS[4], event)
+        redis.call('LTRIM', KEYS[4], 0, 49)
+        return 1
+    end
+    return 0
+    """
+    return bool(redis_client.eval(
+        script, 4, PROCESSING_QUEUE_KEY, QUEUE_KEY,
+        f"nexora:job:{job_id}", f"nexora:job:{job_id}:history",
+        raw_payload, next_payload, str(attempt), message, error_code,
+        datetime.now(timezone.utc).isoformat(),
+    ))
+
+
+def _cleanup_failed_job_artifacts(job_id: str) -> None:
+    """Remove partial objects for a terminally failed job, if metadata was committed."""
+    key = f"nexora:job:{job_id}"
+    raw = redis_client.hget(key, "artifacts")
+    if raw:
+        artifacts = json.loads(raw)
+        if isinstance(artifacts, list):
+            delete_artifacts(artifacts)
+    redis_client.hdel(key, "artifacts", "artifactManifest")
+
+
 def recover_processing_jobs() -> int:
     """Move jobs left in the processing list back to the durable pending queue.
 
@@ -641,6 +730,7 @@ async def queue_worker() -> None:
             if not raw_payload:
                 continue
             handled = False
+            job_id = None
             try:
                 payload = json.loads(raw_payload)
                 job_id = payload.get("id")
@@ -651,16 +741,42 @@ async def queue_worker() -> None:
                 else:
                     await process_and_generate(raw_payload)
                     handled = True
-            except Exception:
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
                 try:
-                    payload = json.loads(raw_payload)
-                    job_id = payload.get("id")
-                    if job_id:
-                        await asyncio.to_thread(
-                            _set_job_state, job_id, "failed", "Generation failed. Please retry or contact support."
-                        )
-                        handled = True
+                    if job_id is None:
+                        payload = json.loads(raw_payload)
+                        job_id = payload.get("id")
+                    if not job_id:
+                        handled = False
+                    else:
+                        retryable, error_code, public_message = _classify_generation_error(exc)
+                        attempt = payload.get("attempt", 0)
+                        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
+                            attempt = 0
+                        if retryable and attempt < MAX_JOB_ATTEMPTS - 1:
+                            next_attempt = attempt + 1
+                            next_payload = dict(payload)
+                            next_payload["attempt"] = next_attempt
+                            retry_payload = json.dumps(next_payload, ensure_ascii=False)
+                            handled = await asyncio.to_thread(
+                                _requeue_for_retry,
+                                raw_payload, retry_payload, job_id, next_attempt,
+                                error_code, public_message,
+                            )
+                            if handled:
+                                await asyncio.sleep(min(2 ** next_attempt, 8))
+                        else:
+                            await asyncio.to_thread(
+                                _set_job_state, job_id, "failed", public_message,
+                                error_code=error_code, attempt=attempt + 1,
+                            )
+                            await asyncio.to_thread(_cleanup_failed_job_artifacts, job_id)
+                            handled = True
                 except Exception:
+                    # If status persistence or cleanup fails, retain the processing
+                    # delivery so startup recovery can safely redeliver it.
                     handled = False
             if handled:
                 await asyncio.to_thread(redis_client.lrem, PROCESSING_QUEUE_KEY, 1, raw_payload)
