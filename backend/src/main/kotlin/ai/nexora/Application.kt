@@ -67,7 +67,9 @@ data class ProjectVersion(
 data class GenerationEvent(
     val status: String,
     val message: String,
-    val createdAt: String
+    val createdAt: String,
+    val errorCode: String? = null,
+    val attempt: Int? = null
 )
 
 @Serializable
@@ -85,7 +87,10 @@ data class ProjectJob(
     val rootProjectId: String = id,
     val versionNumber: Int = 1,
     val sourceVersionId: String? = null,
-    val content: JsonElement? = null
+    val content: JsonElement? = null,
+    val errorCode: String? = null,
+    val attempt: Int = 0,
+    val maxAttempts: Int = 3
 )
 
 @Serializable
@@ -870,7 +875,9 @@ fun main() {
                         rootProjectId = fields["rootProjectId"] ?: id,
                         versionNumber = fields["versionNumber"]?.toIntOrNull() ?: 1,
                         sourceVersionId = fields["sourceVersionId"],
-                        content = fields["sourceContent"]?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
+                        content = fields["sourceContent"]?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() },
+                        errorCode = fields["errorCode"]?.takeIf { it.isNotBlank() },
+                        attempt = fields["attempt"]?.toIntOrNull()?.coerceIn(0, 3) ?: 0
                     )
                 )
             }
