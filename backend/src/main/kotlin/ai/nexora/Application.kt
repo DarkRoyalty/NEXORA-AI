@@ -370,55 +370,92 @@ fun main() {
                     return@post
                 }
 
+                val suppliedKey = call.request.headers["Idempotency-Key"]
+                if (suppliedKey != null && !IdempotencyPolicy.isValidKey(suppliedKey)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_idempotency_key"))
+                    return@post
+                }
+                val idempotencyKey = suppliedKey ?: UUID.randomUUID().toString()
+                val jobId = UUID.randomUUID().toString()
+                val createdAt = Instant.now().toString()
                 val job = ProjectJob(
-                    id = UUID.randomUUID().toString(),
-                    name = name,
-                    description = description,
-                    formats = formats,
-                    status = "queued",
-                    message = "Project request accepted and queued.",
-                    createdAt = Instant.now().toString()
+                    id = jobId, name = name, description = description, formats = formats,
+                    status = "queued", message = "Project request accepted and queued.", createdAt = createdAt
                 )
                 val queued = QueuedProject(
-                    id = job.id,
-                    ownerId = user.id,
-                    name = job.name,
-                    description = job.description,
-                    formats = job.formats,
-                    status = job.status,
-                    message = job.message,
-                    createdAt = job.createdAt,
-                    rootProjectId = job.id,
-                    versionNumber = 1
+                    id = job.id, ownerId = user.id, name = job.name, description = job.description,
+                    formats = job.formats, status = job.status, message = job.message,
+                    createdAt = job.createdAt, rootProjectId = job.id, versionNumber = 1
                 )
+                val fingerprintPayload = buildJsonObject {
+                    put("name", JsonPrimitive(name))
+                    put("description", JsonPrimitive(description))
+                    put("formats", JsonArray(formats.map(::JsonPrimitive)))
+                }.toString()
+                val fingerprint = IdempotencyPolicy.fingerprint(fingerprintPayload)
+                val idempotencyRedisKey = IdempotencyPolicy.redisKey(user.id, "create-project", idempotencyKey)
+                val createScript = """
+                    local existingFingerprint = redis.call('HGET', KEYS[1], 'fingerprint')
+                    if existingFingerprint then
+                        if existingFingerprint ~= ARGV[1] then return 'CONFLICT' end
+                        return redis.call('HGET', KEYS[1], 'jobId')
+                    end
+                    redis.call('HSET', KEYS[2],
+                        'id', ARGV[2], 'ownerId', ARGV[3], 'name', ARGV[4],
+                        'description', ARGV[5], 'formats', ARGV[6], 'status', ARGV[7],
+                        'message', ARGV[8], 'createdAt', ARGV[9], 'rootProjectId', ARGV[10],
+                        'versionNumber', '1')
+                    redis.call('HSET', KEYS[3], 'ownerId', ARGV[3], 'currentVersionId', ARGV[2],
+                        'currentVersionNumber', '1', 'createdAt', ARGV[9], 'name', ARGV[4])
+                    redis.call('SET', KEYS[4], '1')
+                    redis.call('ZADD', KEYS[5], ARGV[11], ARGV[2])
+                    redis.call('ZADD', KEYS[6], ARGV[11], ARGV[2])
+                    redis.call('LPUSH', KEYS[7], ARGV[12])
+                    redis.call('LPUSH', KEYS[8], ARGV[13])
+                    redis.call('HSET', KEYS[1], 'fingerprint', ARGV[1], 'jobId', ARGV[2])
+                    redis.call('EXPIRE', KEYS[1], ARGV[14])
+                    return ARGV[2]
+                """.trimIndent()
                 try {
-                    redisPool.resource.use { redis ->
-                        redis.hset(
-                            "nexora:job:${job.id}",
-                            mapOf(
-                                "id" to job.id,
-                                "ownerId" to user.id,
-                                "name" to job.name,
-                                "description" to job.description,
-                                "formats" to json.encodeToString(job.formats),
-                                "status" to job.status,
-                                "message" to job.message,
-                                "createdAt" to job.createdAt,
-                                "rootProjectId" to job.id,
-                                "versionNumber" to "1"
+                    val result = redisPool.resource.use { redis ->
+                        redis.eval(
+                            createScript,
+                            listOf(
+                                idempotencyRedisKey, "nexora:job:$jobId", "nexora:project:$jobId",
+                                "nexora:project:$jobId:version-counter", "nexora:project:$jobId:versions",
+                                "nexora:user:${user.id}:projects", "nexora:job:$jobId:history", "nexora:jobs"
+                            ),
+                            listOf(
+                                fingerprint, job.id, user.id, job.name, job.description,
+                                json.encodeToString(job.formats), job.status, job.message, job.createdAt, job.id,
+                                Instant.parse(job.createdAt).toEpochMilli().toString(),
+                                json.encodeToString(GenerationEvent(job.status, job.message, job.createdAt)),
+                                json.encodeToString(queued), IdempotencyPolicy.TTL_SECONDS.toString()
                             )
-                        )
-                        redis.hset("nexora:project:${job.id}", mapOf("ownerId" to user.id, "currentVersionId" to job.id, "currentVersionNumber" to "1", "createdAt" to job.createdAt))
-                        redis.set("nexora:project:${job.id}:version-counter", "1")
-                        redis.zadd("nexora:project:${job.id}:versions", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
-                        redis.zadd("nexora:user:${user.id}:projects", Instant.parse(job.createdAt).toEpochMilli().toDouble(), job.id)
-                        redis.lpush(
-                            "nexora:job:${job.id}:history",
-                            json.encodeToString(GenerationEvent(job.status, job.message, job.createdAt))
-                        )
-                        redis.lpush("nexora:jobs", json.encodeToString(queued))
+                        ) as String
                     }
-                    call.respond(HttpStatusCode.Accepted, job)
+                    if (result == "CONFLICT") {
+                        call.respond(HttpStatusCode.Conflict, mapOf("error" to "idempotency_key_reused"))
+                        return@post
+                    }
+                    val stored = redisPool.resource.use { redis -> redis.hgetAll("nexora:job:$result") }
+                    if (stored.isNullOrEmpty() || stored["ownerId"] != user.id) {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "job_persistence_unavailable"))
+                        return@post
+                    }
+                    val response = ProjectJob(
+                        id = stored["id"] ?: result,
+                        name = stored["name"] ?: name,
+                        description = stored["description"] ?: description,
+                        formats = runCatching { json.decodeFromString<List<String>>(stored["formats"] ?: "[]") }.getOrDefault(formats),
+                        status = stored["status"] ?: "queued",
+                        message = stored["message"] ?: "Project request accepted and queued.",
+                        createdAt = stored["createdAt"] ?: createdAt,
+                        rootProjectId = stored["rootProjectId"] ?: result,
+                        versionNumber = stored["versionNumber"]?.toIntOrNull() ?: 1
+                    )
+                    call.response.headers.append("Idempotency-Replayed", if (result == job.id) "false" else "true")
+                    call.respond(HttpStatusCode.Accepted, response)
                 } catch (_: Exception) {
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "queue_unavailable"))
                 }
