@@ -58,7 +58,8 @@ For artifact downloads, `S3_PUBLIC_ENDPOINT` defaults to `http://10.0.2.2:9000` 
 - `POST /v1/projects/{id}/versions` — creates a new immutable version from an updated brief or structured user-edited content (`editedContent`).
 - `GET /v1/projects/{id}/versions` — lists the project's version history.
 - `POST /v1/projects/{id}/versions/{versionId}/activate` — restores a completed version as the active project version.
-- `GET /v1/projects/{id}/artifacts/{index}/download-url` — checks the bearer session and project owner, then asks the internal worker to mint a five-minute signed S3 URL.
+- `GET /v1/projects/{id}/artifacts/{index}/download` — streams a manifest-verified artifact through the owner-authenticated API (up to 100 MiB), without exposing an S3 URL to the client.
+- `GET /v1/projects/{id}/artifacts/{index}/download-url` — checks the bearer session and project owner, then asks the internal worker to mint a five-minute signed S3 URL for compatible clients.
 
 Initial abuse controls: Redis-backed per-client limits of 5 registrations/minute, 10 login attempts/minute, 10 project-creation requests/minute and 120 project list/status reads per minute and 30 artifact URL requests per minute. Account passwords are BCrypt-hashed; session tokens are random opaque values and only their SHA-256 hashes are stored in PostgreSQL. Sessions expire after 30 days and can be revoked by logout. Project list membership is indexed per account in Redis; list results are re-checked against the stored owner ID. Project detail and artifact URL routes enforce owner matching and return 404 for another user's project. The API does not expose stored S3 keys or pre-generated URLs in project responses. Client addresses are SHA-256 fingerprinted before being used in rate-limit keys.
 
@@ -107,7 +108,7 @@ The Android project detail screen shows a bounded text preview, generation-state
 ## Current limitations and security
 
 - Provider access requires operator-supplied server-side credentials; no provider key is bundled in the APK.
-- Authentication and project ownership are now implemented as a development baseline, but the API is not yet production-ready. Email verification, password reset, refresh-token rotation, account recovery/deletion, per-account quotas, billing enforcement, durable database-backed job records, artifact lifecycle policies, fully authenticated streaming downloads, and production observability remain outstanding.
+- Authentication and project ownership are now implemented as a development baseline, but the API is not yet production-ready. Email verification, password reset, refresh-token rotation, account recovery/deletion, per-account quotas, billing enforcement, durable database-backed job records, artifact lifecycle policies, production deployment validation, operational observability and lifecycle policies remain outstanding.
 - Signed links are minted on demand and expire after five minutes. They remain bearer links during that short window, so do not share them. `INTERNAL_API_TOKEN` must be a strong random secret shared only by the API and worker containers. Configure `S3_PUBLIC_ENDPOINT` to a host reachable by the user downloading the file.
 - This is not a public production service until deployed and secured.
 
