@@ -905,3 +905,62 @@ def test_generation_persists_artifacts_and_marks_project_version(monkeypatch, tm
     assert states[-1][0] == "completed"
     assert version_updates == [("project-root-1", "version-job-2", 2)]
     assert events.index(("version", "version-job-2")) < events.index(("state", "completed"))
+
+
+def test_generation_rolls_back_uploaded_files_when_version_commit_fails(monkeypatch, tmp_path):
+    import asyncio
+    from app.main import process_and_generate
+
+    class FakeRedis:
+        def __init__(self):
+            self.hashes = {}
+
+        def hset(self, key, mapping):
+            self.hashes.setdefault(key, {}).update(mapping)
+
+        def hdel(self, key, *fields):
+            for field in fields:
+                self.hashes.setdefault(key, {}).pop(field, None)
+
+    fake_redis = FakeRedis()
+    generated_file = tmp_path / "report.docx"
+    generated_file.write_bytes(b"test-docx")
+    cleanup_calls = []
+    monkeypatch.setattr(worker_main, "redis_client", fake_redis)
+    monkeypatch.setattr(worker_main, "_set_job_state", lambda *args: None)
+    monkeypatch.setattr(worker_main, "generate_artifacts", lambda **kwargs: [generated_file])
+    monkeypatch.setattr(worker_main, "upload_artifacts", lambda job_id, paths: [
+        {"name": paths[0].name, "key": f"projects/{job_id}/{paths[0].name}"}
+    ])
+    monkeypatch.setattr(worker_main, "delete_artifacts", lambda artifacts: cleanup_calls.extend(artifacts))
+    monkeypatch.setattr(
+        worker_main,
+        "_mark_current_version",
+        lambda *args: (_ for _ in ()).throw(RuntimeError("Redis version commit failed")),
+    )
+
+    payload = {
+        "id": "version-rollback-1",
+        "rootProjectId": "project-root-1",
+        "versionNumber": 2,
+        "name": "Quarterly report",
+        "description": "Rebuild from edited content.",
+        "formats": ["DOCX"],
+        "editedContent": {
+            "title": "Quarterly report",
+            "summary": "Validated content",
+            "sections": [{"heading": "Results", "body": ["Verified paragraph."]}],
+            "slides": [],
+            "sheets": [],
+            "tables": [],
+        },
+    }
+
+    with pytest.raises(RuntimeError, match="Redis version commit failed"):
+        asyncio.run(process_and_generate(json.dumps(payload)))
+
+    assert cleanup_calls == [{
+        "name": "report.docx",
+        "key": "projects/version-rollback-1/report.docx",
+    }]
+    assert "artifacts" not in fake_redis.hashes["nexora:job:version-rollback-1"]
