@@ -35,7 +35,7 @@ The gateway is configured only in the worker environment:
 - `AI_MODEL=your-model-id`
 - `AI_API_KEY` supplied only through the worker's secret environment
 
-The gateway requests JSON-object output. The worker stores provider-reported token usage only when the response includes valid usage fields (prompt_tokens/input_tokens, completion_tokens/output_tokens, and/or total_tokens). Missing usage is explicitly recorded as unavailable; it is never estimated from character counts. Aggregate reported token counters are included in the internal metrics endpoint. No monetary cost is calculated because provider/model pricing is not configured as trusted data. Provider credentials must never be embedded in the Android application, committed to the repository, or returned by API endpoints.
+The gateway requests JSON-object output. The worker stores provider-reported token usage only when the response includes valid usage fields (prompt_tokens/input_tokens, completion_tokens/output_tokens, and/or total_tokens). Missing usage is explicitly recorded as unavailable; it is never estimated from character counts. Usage is accumulated atomically per job across provider retries, while aggregate reported token counters are included in the internal metrics endpoint. No monetary cost is calculated because provider/model pricing is not configured as trusted data. Provider credentials must never be embedded in the Android application, committed to the repository, or returned by API endpoints.
 
 ## Remaining production-hardening work
 
