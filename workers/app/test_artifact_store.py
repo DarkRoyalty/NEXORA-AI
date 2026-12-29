@@ -1,4 +1,5 @@
 from pathlib import Path
+from io import BytesIO
 
 import pytest
 from botocore.exceptions import ClientError
@@ -15,7 +16,9 @@ class FakeS3:
         self.deleted = []
         self.presigned = []
         self.object_sizes = {}
+        self.object_data = {}
         self.corrupt_size_for = None
+        self.corrupt_content_for = None
 
     def head_bucket(self, *, Bucket):
         if self.missing_bucket:
@@ -29,12 +32,19 @@ class FakeS3:
         if key == self.fail_on_upload:
             raise RuntimeError("simulated storage failure")
         self.object_sizes[(bucket, key)] = Path(filename).stat().st_size
+        self.object_data[(bucket, key)] = Path(filename).read_bytes()
 
     def head_object(self, *, Bucket, Key):
         size = self.object_sizes[(Bucket, Key)]
         if Key == self.corrupt_size_for:
             size += 1
         return {"ContentLength": size}
+
+    def get_object(self, *, Bucket, Key):
+        data = self.object_data[(Bucket, Key)]
+        if Key == self.corrupt_content_for:
+            data = data + b"corrupt"
+        return {"Body": BytesIO(data)}
 
     def delete_object(self, *, Bucket, Key):
         self.deleted.append((Bucket, Key))
@@ -168,3 +178,16 @@ def test_delete_artifacts_rejects_unsafe_keys_before_storage(monkeypatch):
     monkeypatch.setattr(artifact_store, "_client", lambda: pytest.fail("storage client must not be created"))
     with pytest.raises(ValueError, match="artifact key"):
         artifact_store.delete_artifacts([{"key": "projects/../outside.pdf"}])
+
+
+def test_upload_artifacts_rolls_back_when_remote_sha256_mismatches(tmp_path, monkeypatch):
+    first = tmp_path / "report.pdf"
+    first.write_bytes(b"valid-pdf")
+    client = FakeS3()
+    client.corrupt_content_for = "projects/job-sha/report.pdf"
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+
+    with pytest.raises(RuntimeError, match="SHA-256 verification failed"):
+        artifact_store.upload_artifacts("job-sha", [first])
+
+    assert client.deleted == [("nexora-dev", "projects/job-sha/report.pdf")]
