@@ -1,0 +1,126 @@
+from pathlib import Path
+
+import pytest
+from botocore.exceptions import ClientError
+
+from app import artifact_store
+
+
+class FakeS3:
+    def __init__(self, *, missing_bucket=False, fail_on_upload=None):
+        self.missing_bucket = missing_bucket
+        self.fail_on_upload = fail_on_upload
+        self.created_buckets = []
+        self.uploads = []
+        self.deleted = []
+        self.presigned = []
+
+    def head_bucket(self, *, Bucket):
+        if self.missing_bucket:
+            raise ClientError({"Error": {"Code": "404", "Message": "missing"}}, "HeadBucket")
+
+    def create_bucket(self, *, Bucket):
+        self.created_buckets.append(Bucket)
+
+    def upload_file(self, filename, bucket, key, *, ExtraArgs):
+        self.uploads.append((filename, bucket, key, ExtraArgs))
+        if key == self.fail_on_upload:
+            raise RuntimeError("simulated storage failure")
+
+    def delete_object(self, *, Bucket, Key):
+        self.deleted.append((Bucket, Key))
+
+    def generate_presigned_url(self, operation, *, Params, ExpiresIn):
+        value = (operation, Params, ExpiresIn)
+        self.presigned.append(value)
+        return "https://storage.example/signed"
+
+
+def test_upload_artifacts_uses_expected_bucket_keys_and_content_types(tmp_path, monkeypatch):
+    first = tmp_path / "report.docx"
+    second = tmp_path / "slides.pptx"
+    first.write_bytes(b"docx")
+    second.write_bytes(b"pptx")
+    client = FakeS3(missing_bucket=True)
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+    monkeypatch.setenv("S3_BUCKET", "nexora-test")
+
+    result = artifact_store.upload_artifacts("job-123", [first, second])
+
+    assert result == [
+        {"name": "report.docx", "key": "projects/job-123/report.docx"},
+        {"name": "slides.pptx", "key": "projects/job-123/slides.pptx"},
+    ]
+    assert client.created_buckets == ["nexora-test"]
+    assert client.uploads[0][3]["ContentType"] == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    assert client.uploads[1][3]["ContentType"] == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+def test_upload_artifacts_rolls_back_partial_uploads(tmp_path, monkeypatch):
+    first = tmp_path / "report.pdf"
+    second = tmp_path / "broken.xlsx"
+    first.write_bytes(b"pdf")
+    second.write_bytes(b"xlsx")
+    client = FakeS3(fail_on_upload="projects/job-rollback/broken.xlsx")
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+
+    with pytest.raises(RuntimeError, match="simulated storage failure"):
+        artifact_store.upload_artifacts("job-rollback", [first, second])
+
+    assert client.deleted == [("nexora-dev", "projects/job-rollback/report.pdf")]
+
+
+@pytest.mark.parametrize("job_id", ["../outside", "a/b", "..", "", "contains\\slash", "x" * 129])
+def test_upload_artifacts_rejects_unsafe_job_ids(tmp_path, monkeypatch, job_id):
+    monkeypatch.setattr(artifact_store, "_client", lambda: pytest.fail("storage client must not be created"))
+    with pytest.raises(ValueError, match="job id"):
+        artifact_store.upload_artifacts(job_id, [tmp_path / "unused.pdf"])
+
+
+def test_upload_artifacts_rejects_missing_files_before_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(artifact_store, "_client", lambda: pytest.fail("storage client must not be created"))
+    with pytest.raises(ValueError, match="artifact file"):
+        artifact_store.upload_artifacts("job-valid", [tmp_path / "missing.pdf"])
+
+
+@pytest.mark.parametrize("key", [
+    "../outside",
+    "projects/../report.pdf",
+    "projects/job/subdir/report.pdf",
+    "projects/job\\\\report.pdf",
+    "projects//report.pdf",
+])
+def test_create_download_url_rejects_unsafe_keys(monkeypatch, key):
+    monkeypatch.setattr(artifact_store.boto3, "client", lambda **kwargs: pytest.fail("signing client must not be created"))
+    with pytest.raises(ValueError, match="artifact key"):
+        artifact_store.create_download_url(key)
+
+
+def test_create_download_url_uses_public_endpoint_and_clamps_expiry(monkeypatch):
+    client = FakeS3()
+    calls = []
+
+    def fake_client(service, **kwargs):
+        calls.append((service, kwargs))
+        return client
+
+    monkeypatch.setattr(artifact_store.boto3, "client", fake_client)
+    monkeypatch.setenv("S3_PUBLIC_ENDPOINT", "https://downloads.example")
+    monkeypatch.setenv("S3_BUCKET", "nexora-prod")
+
+    result = artifact_store.create_download_url("projects/job-123/report.pdf", 900)
+
+    assert result == "https://storage.example/signed"
+    assert calls[0][1]["endpoint_url"] == "https://downloads.example"
+    assert client.presigned == [(
+        "get_object",
+        {"Bucket": "nexora-prod", "Key": "projects/job-123/report.pdf"},
+        600,
+    )]
+
+
+@pytest.mark.parametrize("expiry", [True, 1.5, "300", None])
+def test_create_download_url_rejects_non_integer_expiry(monkeypatch, expiry):
+    monkeypatch.setattr(artifact_store.boto3, "client", lambda **kwargs: pytest.fail("signing client must not be created"))
+    with pytest.raises(ValueError, match="expiry"):
+        artifact_store.create_download_url("projects/job-123/report.pdf", expiry)
