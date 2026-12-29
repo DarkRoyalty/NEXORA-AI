@@ -829,7 +829,7 @@ def test_artifact_signing_rejects_traversal_and_nested_keys(monkeypatch):
     for key in invalid_keys:
         try:
             sign_artifact(
-                SignArtifactRequest(key=key),
+                SignArtifactRequest(key=key, expected_size_bytes=1, expected_sha256="a" * 64),
                 x_internal_token="test-internal-secret",
             )
             assert False, f"invalid artifact key must be rejected: {key}"
