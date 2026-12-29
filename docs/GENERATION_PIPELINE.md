@@ -7,7 +7,7 @@ The asynchronous worker currently performs this sequence:
 1. Validate the queued project request and requested output formats.
 2. If the job is a revision, load the saved source version context from Redis.
 3. When the request is research-oriented, retrieve DOI-backed metadata from Crossref.
-4. Enforce the worker-side prompt character ceiling (AI_MAX_PROMPT_CHARS, default 180,000; accepted configuration range 10,000–500,000) and call the configured OpenAI-compatible provider from the worker using server-side credentials.
+4. Enforce the worker-side prompt character ceiling (AI_MAX_PROMPT_CHARS, default 180,000; accepted configuration range 10,000–500,000) and output-token ceiling (AI_MAX_OUTPUT_TOKENS, default 8,192; accepted configuration range 256–32,768), then call the configured OpenAI-compatible provider from the worker using server-side credentials.
 5. Reject malformed provider output and validate the structured Office content against the same bounded schema used for edited content.
 6. Build a preview and persist the canonical source content and preview in Redis.
 7. Render the requested editable DOCX, PPTX, XLSX, PDF and/or ZIP artifacts.
@@ -35,7 +35,7 @@ The gateway is configured only in the worker environment:
 - `AI_MODEL=your-model-id`
 - `AI_API_KEY` supplied only through the worker's secret environment
 
-The gateway requests JSON-object output. The worker stores provider-reported token usage only when the response includes valid usage fields (prompt_tokens/input_tokens, completion_tokens/output_tokens, and/or total_tokens). Missing usage is explicitly recorded as unavailable; it is never estimated from character counts. Usage is accumulated atomically per job across provider retries, while aggregate reported token counters are included in the internal metrics endpoint. No monetary cost is calculated because provider/model pricing is not configured as trusted data. Provider credentials must never be embedded in the Android application, committed to the repository, or returned by API endpoints.
+The gateway requests JSON-object output and sends the configured `max_tokens` ceiling with every provider request. Providers that do not support this OpenAI-compatible field may reject the request; such incompatibility is surfaced as a provider error rather than silently dropping the limit. The ceiling bounds requested completion tokens, not monetary spend, and does not guarantee a provider will honor it. The API already applies request rate limits to project creation (10/minute per client IP), version creation (5/minute per client IP), and research search (20/minute per authenticated user); these limits are distinct from billing or credit controls. The worker remains a single consumer, so concurrent generation throughput is intentionally constrained. The worker stores provider-reported token usage only when the response includes valid usage fields (prompt_tokens/input_tokens, completion_tokens/output_tokens, and/or total_tokens). Missing usage is explicitly recorded as unavailable; it is never estimated from character counts. Usage is accumulated atomically per job across provider retries, while aggregate reported token counters are included in the internal metrics endpoint. No monetary cost is calculated because provider/model pricing is not configured as trusted data. Provider credentials must never be embedded in the Android application, committed to the repository, or returned by API endpoints.
 
 ## Remaining production-hardening work
 
@@ -48,7 +48,7 @@ The current worker flow does not yet implement the complete commercial workflow 
 - Periodic storage audits remain future work. Upload-time and download-time verification now check remote byte length and streamed SHA-256 against the generated manifest.
 - End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
 - Provider token usage capture and aggregate counters are implemented when the provider returns usage metadata; character-based token estimates and monetary estimates are intentionally not fabricated.
-- Operator-configurable prompt-size ceiling is implemented; per-model output-token limits and price-based spend guardrails require explicit provider capability/pricing configuration.
+- Operator-configurable prompt-size and requested output-token ceilings are implemented. The output-token setting is a request cap; provider-specific capability verification and price-based spend guardrails still require explicit provider capability/pricing configuration.
 - End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
 - Operational alerting and a durable billing/usage ledger remain future work.
 
