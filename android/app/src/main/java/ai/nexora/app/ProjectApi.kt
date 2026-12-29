@@ -21,6 +21,7 @@ data class ProjectVersionDto(
 )
 
 data class GenerationEventDto(val status: String, val message: String, val createdAt: String)
+data class ProviderUsageDto(val promptTokens: Long? = null, val completionTokens: Long? = null, val totalTokens: Long? = null)
 data class PreviewSectionDto(val heading: String, val body: List<String>)
 data class PreviewSlideDto(val title: String, val bullets: List<String>)
 data class ProjectPreviewDto(
@@ -44,7 +45,9 @@ data class ProjectJobDto(
     val rootProjectId: String = id,
     val versionNumber: Int = 1,
     val sourceVersionId: String? = null,
-    val contentJson: String? = null
+    val contentJson: String? = null,
+    val usageAvailable: Boolean = false,
+    val providerUsage: ProviderUsageDto? = null
 )
 
 data class AuthSessionDto(
@@ -252,7 +255,15 @@ object ProjectApi {
             rootProjectId = json.optString("rootProjectId", json.optString("id")),
             versionNumber = json.optInt("versionNumber", 1),
             sourceVersionId = json.optString("sourceVersionId").takeIf { it.isNotBlank() },
-            contentJson = json.optJSONObject("content")?.toString()
+            contentJson = json.optJSONObject("content")?.toString(),
+            usageAvailable = json.optBoolean("usageAvailable", false),
+            providerUsage = json.optJSONObject("providerUsage")?.let { usage ->
+                ProviderUsageDto(
+                    promptTokens = usage.optLong("prompt_tokens").takeIf { usage.has("prompt_tokens") },
+                    completionTokens = usage.optLong("completion_tokens").takeIf { usage.has("completion_tokens") },
+                    totalTokens = usage.optLong("total_tokens").takeIf { usage.has("total_tokens") }
+                )
+            }
         )
     }
 
