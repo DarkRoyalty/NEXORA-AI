@@ -17,10 +17,18 @@ data class ProjectVersionDto(
     val status: String,
     val message: String,
     val createdAt: String,
-    val isCurrent: Boolean
+    val isCurrent: Boolean,
+    val usageAvailable: Boolean = false,
+    val providerUsage: ProviderUsageDto? = null
 )
 
-data class GenerationEventDto(val status: String, val message: String, val createdAt: String)
+data class GenerationEventDto(
+    val status: String,
+    val message: String,
+    val createdAt: String,
+    val usageAvailable: Boolean = false,
+    val providerUsage: ProviderUsageDto? = null
+)
 data class ProviderUsageDto(val promptTokens: Long? = null, val completionTokens: Long? = null, val totalTokens: Long? = null)
 data class PreviewSectionDto(val heading: String, val body: List<String>)
 data class PreviewSlideDto(val title: String, val bullets: List<String>)
@@ -121,7 +129,15 @@ object ProjectApi {
                     status = item.optString("status"),
                     message = item.optString("message"),
                     createdAt = item.optString("createdAt"),
-                    isCurrent = item.optBoolean("isCurrent")
+                    isCurrent = item.optBoolean("isCurrent"),
+                    usageAvailable = item.optBoolean("usageAvailable", false),
+                    providerUsage = item.optJSONObject("providerUsage")?.let { usage ->
+                        ProviderUsageDto(
+                            promptTokens = usage.optLong("prompt_tokens").takeIf { usage.has("prompt_tokens") },
+                            completionTokens = usage.optLong("completion_tokens").takeIf { usage.has("completion_tokens") },
+                            totalTokens = usage.optLong("total_tokens").takeIf { usage.has("total_tokens") }
+                        )
+                    }
                 )
             }
         }
@@ -229,7 +245,19 @@ object ProjectApi {
         val history = json.optJSONArray("history")?.let { array ->
             (0 until array.length()).mapNotNull { index ->
                 array.optJSONObject(index)?.let { event ->
-                    GenerationEventDto(event.optString("status"), event.optString("message"), event.optString("createdAt"))
+                    GenerationEventDto(
+                        status = event.optString("status"),
+                        message = event.optString("message"),
+                        createdAt = event.optString("createdAt"),
+                        usageAvailable = event.optBoolean("usageAvailable", false),
+                        providerUsage = event.optJSONObject("providerUsage")?.let { usage ->
+                            ProviderUsageDto(
+                                promptTokens = usage.optLong("prompt_tokens").takeIf { usage.has("prompt_tokens") },
+                                completionTokens = usage.optLong("completion_tokens").takeIf { usage.has("completion_tokens") },
+                                totalTokens = usage.optLong("total_tokens").takeIf { usage.has("total_tokens") }
+                            )
+                        }
+                    )
                 }
             }
         } ?: emptyList()
