@@ -20,6 +20,10 @@ class ProviderResponseError(RuntimeError):
     """Raised when the provider returns an unusable response."""
 
 
+class ProviderOutputLimitError(ProviderResponseError):
+    """Raised when the provider reports that its completion was truncated."""
+
+
 @dataclass(frozen=True)
 class AISettings:
     provider: str
@@ -27,6 +31,8 @@ class AISettings:
     model: str
     api_key: str
     max_output_tokens: int = 8192
+    output_token_parameter: str = "max_tokens"
+    timeout_seconds: int = 90
 
     @classmethod
     def from_env(cls) -> "AISettings":
@@ -37,12 +43,24 @@ class AISettings:
             raise ValueError("AI_MAX_OUTPUT_TOKENS must be an integer") from exc
         if not 256 <= max_output_tokens <= 32_768:
             raise ValueError("AI_MAX_OUTPUT_TOKENS must be between 256 and 32768")
+        output_token_parameter = os.getenv("AI_OUTPUT_TOKEN_PARAMETER", "max_tokens").strip()
+        if output_token_parameter not in ("max_tokens", "max_completion_tokens"):
+            raise ValueError("AI_OUTPUT_TOKEN_PARAMETER must be max_tokens or max_completion_tokens")
+        raw_timeout = os.getenv("AI_TIMEOUT_SECONDS", "90").strip()
+        try:
+            timeout_seconds = int(raw_timeout)
+        except ValueError as exc:
+            raise ValueError("AI_TIMEOUT_SECONDS must be an integer") from exc
+        if not 10 <= timeout_seconds <= 300:
+            raise ValueError("AI_TIMEOUT_SECONDS must be between 10 and 300")
         return cls(
             provider=os.getenv("AI_PROVIDER", "none").strip().lower(),
             base_url=os.getenv("AI_BASE_URL", "").strip().rstrip("/"),
             model=os.getenv("AI_MODEL", "").strip(),
             api_key=os.getenv("AI_API_KEY", "").strip(),
             max_output_tokens=max_output_tokens,
+            output_token_parameter=output_token_parameter,
+            timeout_seconds=timeout_seconds,
         )
 
     @property
@@ -116,11 +134,12 @@ class AIGateway:
             ],
             "response_format": {"type": "json_object"},
             "temperature": 0.3,
-            "max_tokens": self.settings.max_output_tokens,
+            self.settings.output_token_parameter: self.settings.max_output_tokens,
         }
         self.last_usage = None
+        timeout_seconds = self.settings.timeout_seconds
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(90.0, connect=10.0),
+            timeout=httpx.Timeout(float(timeout_seconds), connect=min(10.0, float(timeout_seconds))),
             transport=self.transport,
         ) as client:
             response = await client.post(url, headers=headers, json=body)
@@ -129,8 +148,16 @@ class AIGateway:
         try:
             response_data = response.json()
             self.last_usage = self._normalize_usage(response_data.get("usage")) if isinstance(response_data, dict) else None
-            content = response_data["choices"][0]["message"]["content"]
+            choice = response_data["choices"][0]
+            finish_reason = choice.get("finish_reason")
+            if finish_reason in ("length", "max_tokens", "max_output_tokens"):
+                raise ProviderOutputLimitError(
+                    "AI provider stopped generation at the configured output-token limit"
+                )
+            content = choice["message"]["content"]
             result = json.loads(content)
+        except ProviderOutputLimitError:
+            raise
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise ProviderResponseError("AI provider returned invalid JSON content") from exc
 
