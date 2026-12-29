@@ -36,7 +36,7 @@ The gateway requests JSON-object output. Provider credentials must never be embe
 The current worker flow does not yet implement the complete commercial workflow described below. These items remain separate work:
 
 - Pre-generation cost estimates and explicit user confirmation.
-- Idempotent API job creation and credit reservation/settlement. Worker-side duplicate delivery of already completed jobs is skipped; full request-level idempotency keys remain future work.
+- Credit reservation/settlement and cost confirmation remain future work. API job creation and project-version creation now support request-level idempotency through the `Idempotency-Key` header. Keys are scoped to the authenticated user and operation, bound to a normalized request fingerprint, and retained for 24 hours. Reusing a key with the same payload returns the original job; reusing it with a different payload returns HTTP 409. Redis Lua scripts atomically persist the job/version metadata, enqueue the worker message and save the idempotency mapping. Clients should reuse the same key when retrying a request; without the header, each request is treated as new.
 - Per-stage actionable error details exposed safely to the client.
 - Retry policy and cleanup/refund handling for partially completed jobs.
 - Verify the manifest again when files are downloaded or periodically during storage audits; upload-time verification now checks both remote byte length and streamed SHA-256, while download-time verification and scheduled audits remain future work.
