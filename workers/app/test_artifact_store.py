@@ -45,7 +45,7 @@ class FakeS3:
         data = self.object_data[(Bucket, Key)]
         if Key == self.corrupt_content_for:
             data = data + b"corrupt"
-        return {"Body": BytesIO(data)}
+        return {"Body": BytesIO(data), "ContentLength": len(data), "ContentType": "application/pdf"}
 
     def delete_object(self, *, Bucket, Key):
         self.deleted.append((Bucket, Key))
@@ -236,3 +236,44 @@ def test_verify_artifact_integrity_rejects_invalid_manifest_before_storage(monke
 
     with pytest.raises(ValueError, match="SHA-256"):
         artifact_store.verify_artifact_integrity("projects/job-verify/report.pdf", 10, "invalid")
+
+
+
+def test_prepare_verified_artifact_download_returns_verified_rewindable_file(monkeypatch):
+    payload = b"streamed artifact bytes"
+    key = "projects/job-stream/report.pdf"
+    client = FakeS3()
+    client.object_data[("nexora-dev", key)] = payload
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+
+    staged, content_type = artifact_store.prepare_verified_artifact_download(
+        key, len(payload), hashlib.sha256(payload).hexdigest()
+    )
+    try:
+        assert staged.read() == payload
+        assert content_type == "application/pdf"
+    finally:
+        staged.close()
+
+
+def test_prepare_verified_artifact_download_rejects_corruption(monkeypatch):
+    payload = b"expected bytes"
+    key = "projects/job-stream-corrupt/report.pdf"
+    client = FakeS3()
+    client.object_data[("nexora-dev", key)] = payload
+    client.corrupt_content_for = key
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        artifact_store.prepare_verified_artifact_download(
+            key, len(payload), hashlib.sha256(payload).hexdigest()
+        )
+
+
+def test_prepare_verified_artifact_download_enforces_size_before_storage(monkeypatch):
+    monkeypatch.setattr(artifact_store, "_client", lambda: pytest.fail("storage client must not be created"))
+
+    with pytest.raises(ValueError, match="streaming download limit"):
+        artifact_store.prepare_verified_artifact_download(
+            "projects/job-stream-limit/report.pdf", 101, "a" * 64, max_size_bytes=100
+        )
