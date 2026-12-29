@@ -118,7 +118,7 @@ class AIGateway:
 
         try:
             response_data = response.json()
-            self.last_usage = self._normalize_usage(response_data.get("usage"))
+            self.last_usage = self._normalize_usage(response_data.get("usage")) if isinstance(response_data, dict) else None
             content = response_data["choices"][0]["message"]["content"]
             result = json.loads(content)
         except (KeyError, IndexError, TypeError, ValueError) as exc:
