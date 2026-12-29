@@ -778,6 +778,13 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                 Text((if (isRussian) "Статус: " else "Status: ") + project.status, color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 if (project.createdAt.isNotBlank()) Text(project.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 10.sp)
             }
+            item {
+                ProviderUsageCard(
+                    usageAvailable = project.usageAvailable,
+                    usage = project.providerUsage,
+                    isRussian = isRussian
+                )
+            }
             if (isDetailLoading) item { Text(if (isRussian) "Обновляем данные проекта..." else "Refreshing project details...", color = TextMuted, fontSize = 12.sp) }
             if (detailError.isNotBlank()) item { Text(detailError, color = AccentBright, fontSize = 12.sp) }
             item {
@@ -1081,6 +1088,81 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
         }
     }
 }
+@Composable
+private fun ProviderUsageCard(
+    usageAvailable: Boolean,
+    usage: ProviderUsageDto?,
+    isRussian: Boolean
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Accent.copy(alpha = 0.32f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                if (isRussian) "Статистика AI-провайдера" else "AI provider usage",
+                color = AccentBright,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (!usageAvailable || usage == null) {
+                Text(
+                    if (isRussian) "Провайдер не передал подтверждённые данные о токенах для этой генерации."
+                    else "The provider did not return verified token usage for this generation.",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+            } else {
+                val total = usage.totalTokens
+                if (total != null) {
+                    Text(
+                        (if (isRussian) "Всего токенов: " else "Total tokens: ") +
+                            String.format(Locale.getDefault(), "%,d", total),
+                        color = TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(if (isRussian) "Входные" else "Input", color = TextMuted, fontSize = 10.sp)
+                        Text(
+                            usage.promptTokens?.let { String.format(Locale.getDefault(), "%,d", it) } ?: "—",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(if (isRussian) "Выходные" else "Output", color = TextMuted, fontSize = 10.sp)
+                        Text(
+                            usage.completionTokens?.let { String.format(Locale.getDefault(), "%,d", it) } ?: "—",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Text(
+                    if (isRussian) "Показаны только значения, сообщённые самим AI-провайдером. Это не расчёт стоимости."
+                    else "Only values reported by the AI provider are shown. This is not a cost estimate.",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun TemplatesScreen(isRussian: Boolean, onCreate: () -> Unit) {
     val templates = if (isRussian) listOf(
