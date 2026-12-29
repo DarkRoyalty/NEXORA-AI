@@ -26,14 +26,23 @@ class AISettings:
     base_url: str
     model: str
     api_key: str
+    max_output_tokens: int = 8192
 
     @classmethod
     def from_env(cls) -> "AISettings":
+        raw_output_limit = os.getenv("AI_MAX_OUTPUT_TOKENS", "8192").strip()
+        try:
+            max_output_tokens = int(raw_output_limit)
+        except ValueError as exc:
+            raise ValueError("AI_MAX_OUTPUT_TOKENS must be an integer") from exc
+        if not 256 <= max_output_tokens <= 32_768:
+            raise ValueError("AI_MAX_OUTPUT_TOKENS must be between 256 and 32768")
         return cls(
             provider=os.getenv("AI_PROVIDER", "none").strip().lower(),
             base_url=os.getenv("AI_BASE_URL", "").strip().rstrip("/"),
             model=os.getenv("AI_MODEL", "").strip(),
             api_key=os.getenv("AI_API_KEY", "").strip(),
+            max_output_tokens=max_output_tokens,
         )
 
     @property
@@ -107,6 +116,7 @@ class AIGateway:
             ],
             "response_format": {"type": "json_object"},
             "temperature": 0.3,
+            "max_tokens": self.settings.max_output_tokens,
         }
         self.last_usage = None
         async with httpx.AsyncClient(
