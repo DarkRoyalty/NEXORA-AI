@@ -631,9 +631,13 @@ async def process_and_generate(raw_payload: str) -> None:
         prompt_chars = len(SYSTEM_PROMPT) + len(prompt)
         if prompt_chars > max_prompt_chars:
             raise ValueError("Prepared AI prompt exceeds the configured character limit")
-        content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
-        with suppress(Exception):
-            await asyncio.to_thread(_persist_provider_usage, job_id, getattr(gateway, "last_usage", None))
+        try:
+            content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
+        finally:
+            # Persist provider-reported usage even when a bounded response is truncated
+            # or malformed; failed attempts can still consume billable tokens.
+            with suppress(Exception):
+                await asyncio.to_thread(_persist_provider_usage, job_id, getattr(gateway, "last_usage", None))
         if sources:
             content = attach_research_sources(content, sources, payload["formats"])
 
@@ -707,6 +711,10 @@ async def process_and_generate(raw_payload: str) -> None:
 
 def _classify_generation_error(exc: Exception) -> tuple[bool, str, str]:
     """Return retryability, a safe public error code, and a user-facing message."""
+    from app.ai_gateway import ProviderOutputLimitError
+
+    if isinstance(exc, ProviderOutputLimitError):
+        return False, "provider_output_limit_reached", "The AI response reached the configured output limit. Increase the worker output-token setting or shorten the request, then retry."
     if isinstance(exc, ClientError):
         response = exc.response or {}
         status = response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
