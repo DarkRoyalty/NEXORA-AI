@@ -848,6 +848,7 @@ def test_generation_persists_artifacts_and_marks_project_version(monkeypatch, tm
     fake_redis = FakeRedis()
     states = []
     version_updates = []
+    events = []
     generated_file = tmp_path / "report.docx"
     generated_file.write_bytes(b"test-docx")
 
@@ -855,7 +856,7 @@ def test_generation_persists_artifacts_and_marks_project_version(monkeypatch, tm
     monkeypatch.setattr(
         worker_main,
         "_set_job_state",
-        lambda job_id, status, message: states.append((status, message)),
+        lambda job_id, status, message: (states.append((status, message)), events.append(("state", status))),
     )
     monkeypatch.setattr(
         worker_main,
@@ -872,7 +873,7 @@ def test_generation_persists_artifacts_and_marks_project_version(monkeypatch, tm
     monkeypatch.setattr(
         worker_main,
         "_mark_current_version",
-        lambda root_id, version_id, number: version_updates.append((root_id, version_id, number)) or True,
+        lambda root_id, version_id, number: (version_updates.append((root_id, version_id, number)), events.append(("version", version_id))) or True,
     )
 
     payload = {
@@ -903,3 +904,4 @@ def test_generation_persists_artifacts_and_marks_project_version(monkeypatch, tm
     }]
     assert states[-1][0] == "completed"
     assert version_updates == [("project-root-1", "version-job-2", 2)]
+    assert events.index(("version", "version-job-2")) < events.index(("state", "completed"))
