@@ -160,6 +160,41 @@ private fun requestShortLivedArtifactUrl(key: String, expectedSizeBytes: Long, e
 }
 
 
+private fun openVerifiedArtifactStream(
+    key: String,
+    expectedSizeBytes: Long,
+    expectedSha256: String
+): HttpURLConnection {
+    val baseUrl = System.getenv("WORKERS_INTERNAL_URL") ?: "http://localhost:8090"
+    val internalToken = System.getenv("INTERNAL_API_TOKEN")?.takeIf { it.isNotBlank() }
+        ?: throw IllegalStateException("artifact_stream_unavailable")
+    val connection = (URL(baseUrl.removeSuffix("/") + "/internal/artifacts/stream").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 5000
+        readTimeout = 120000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Accept", "application/octet-stream")
+        setRequestProperty("X-Internal-Token", internalToken)
+    }
+    try {
+        val body = buildJsonObject {
+            put("key", JsonPrimitive(key))
+            put("expected_size_bytes", JsonPrimitive(expectedSizeBytes))
+            put("expected_sha256", JsonPrimitive(expectedSha256))
+        }.toString()
+        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        if (code == HttpURLConnection.HTTP_CONFLICT) throw ArtifactIntegrityException()
+        if (code !in 200..299) throw IllegalStateException("artifact_stream_unavailable")
+        return connection
+    } catch (error: Exception) {
+        connection.disconnect()
+        throw error
+    }
+}
+
+
 @Serializable
 data class ResearchSearchRequest(val query: String, val limit: Int = 8)
 
@@ -758,6 +793,93 @@ fun main() {
                     else call.respond(mapOf("currentVersionId" to versionId, "status" to "activated"))
                 } catch (_: Exception) {
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "version_activation_unavailable"))
+                }
+            }
+
+            get("/v1/projects/{id}/artifacts/{index}/download") {
+                val token = call.bearerToken()
+                val user = token?.let { runCatching { withContext(Dispatchers.IO) { authRepository.authenticate(it) } }.getOrNull() }
+                if (user == null) {
+                    call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "authentication_required"))
+                    return@get
+                }
+                val id = call.parameters["id"]
+                val parsedId = id?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                val index = call.parameters["index"]?.toIntOrNull()
+                if (id.isNullOrBlank() || parsedId == null || parsedId.toString() != id.lowercase() || index == null || index < 0) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_artifact_reference"))
+                    return@get
+                }
+                val allowed = try {
+                    consumeRateLimit(redisPool, rateLimitKey("artifact-download", call.request.local.remoteAddress), limit = 30)
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "rate_limit_unavailable"))
+                    return@get
+                }
+                if (!allowed) {
+                    call.response.headers.append(HttpHeaders.RetryAfter, "60")
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "rate_limit_exceeded"))
+                    return@get
+                }
+                val fields = try {
+                    redisPool.resource.use { it.hgetAll("nexora:job:$id") }
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "project_service_unavailable"))
+                    return@get
+                }
+                if (fields.isNullOrEmpty() || fields["ownerId"] != user.id) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("error" to "project_not_found"))
+                    return@get
+                }
+                val artifacts = runCatching { json.parseToJsonElement(fields["artifacts"] ?: "[]").jsonArray }.getOrNull()
+                val artifact = artifacts?.getOrNull(index)?.let { runCatching { it.jsonObject }.getOrNull() }
+                val key = artifact?.get("key")?.jsonPrimitive?.content
+                val filename = artifact?.get("name")?.jsonPrimitive?.content
+                if (key.isNullOrBlank() || !key.startsWith("projects/$id/") || filename.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("error" to "artifact_not_found"))
+                    return@get
+                }
+                val manifestObject = runCatching {
+                    json.parseToJsonElement(fields["artifactManifest"] ?: "{}").jsonObject
+                }.getOrNull()
+                val manifest = manifestObject?.get("artifacts")?.let { runCatching { it.jsonArray }.getOrNull() }
+                val manifestArtifact = manifest?.getOrNull(index)?.let { runCatching { it.jsonObject }.getOrNull() }
+                val manifestJobId = manifestObject?.get("jobId")?.jsonPrimitive?.content
+                val manifestAlgorithm = manifestObject?.get("algorithm")?.jsonPrimitive?.content
+                val manifestKey = manifestArtifact?.get("key")?.jsonPrimitive?.content
+                val expectedSizeBytes = manifestArtifact?.get("sizeBytes")?.jsonPrimitive?.content?.toLongOrNull()
+                val expectedSha256 = manifestArtifact?.get("sha256")?.jsonPrimitive?.content
+                if (manifestJobId != id || manifestAlgorithm != "sha256" || manifestKey != key ||
+                    expectedSizeBytes == null || expectedSizeBytes < 0 || expectedSizeBytes > 100L * 1024L * 1024L ||
+                    expectedSha256 == null || !expectedSha256.matches(Regex("[0-9a-f]{64}"))) {
+                    call.respond(HttpStatusCode.Conflict, mapOf("error" to "artifact_integrity_metadata_missing"))
+                    return@get
+                }
+                val connection = try {
+                    withContext(Dispatchers.IO) { openVerifiedArtifactStream(key, expectedSizeBytes, expectedSha256) }
+                } catch (_: ArtifactIntegrityException) {
+                    call.respond(HttpStatusCode.Conflict, mapOf("error" to "artifact_integrity_check_failed"))
+                    return@get
+                } catch (_: Exception) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "artifact_stream_unavailable"))
+                    return@get
+                }
+                val safeFilename = filename.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "download.bin" }
+                val contentType = runCatching {
+                    ContentType.parse(connection.contentType?.substringBefore(";") ?: "application/octet-stream")
+                }.getOrDefault(ContentType.Application.OctetStream)
+                call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                call.response.headers.append(HttpHeaders.ContentDisposition, "attachment; filename=\"$safeFilename\"")
+                try {
+                    call.respondOutputStream(
+                        contentType = contentType,
+                        status = HttpStatusCode.OK,
+                        contentLength = expectedSizeBytes
+                    ) {
+                        connection.inputStream.use { input -> input.copyTo(this) }
+                    }
+                } finally {
+                    connection.disconnect()
                 }
             }
 
