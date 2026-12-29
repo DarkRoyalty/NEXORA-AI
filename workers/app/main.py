@@ -735,9 +735,15 @@ async def queue_worker() -> None:
             try:
                 payload = json.loads(raw_payload)
                 job_id = payload.get("id")
-                if job_id and await asyncio.to_thread(
-                    redis_client.hget, f"nexora:job:{job_id}", "status"
-                ) == "completed":
+                job_status = None
+                if job_id:
+                    job_status = await asyncio.to_thread(
+                        redis_client.hget, f"nexora:job:{job_id}", "status"
+                    )
+                if job_status in ("completed", "awaiting_provider"):
+                    handled = True
+                elif job_status == "failed":
+                    await asyncio.to_thread(_cleanup_failed_job_artifacts, job_id)
                     handled = True
                 else:
                     await process_and_generate(raw_payload)
