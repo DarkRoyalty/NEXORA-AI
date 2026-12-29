@@ -131,6 +131,55 @@ jobs:
           version_count=$(docker compose exec -T redis redis-cli ZCARD "nexora:project:$project_id:versions" | tr -d '\\r')
           test "$version_count" = "2"
 
+          # Seed a real S3 object and matching versioned manifest. The API must
+          # verify the remote bytes before signing, then reject a same-size mutation.
+          artifact_key="projects/$project_id/ci-check.txt"
+          artifact_content="NEXORA artifact integrity CI fixture"
+          artifact_size=$(printf "%s" "$artifact_content" | wc -c | tr -d ' ')
+          artifact_sha=$(printf "%s" "$artifact_content" | sha256sum | awk '{print $1}')
+          docker compose exec -T \\
+            -e CI_ARTIFACT_KEY="$artifact_key" -e CI_ARTIFACT_CONTENT="$artifact_content" workers python -c '
+          import boto3, os
+          client = boto3.client(
+              "s3",
+              endpoint_url=os.environ["S3_ENDPOINT"],
+              aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+              aws_secret_access_key=os.environ["S3_SECRET_KEY"],
+              region_name=os.getenv("S3_REGION", "us-east-1"),
+          )
+          bucket = os.environ["S3_BUCKET"]
+          try:
+              client.head_bucket(Bucket=bucket)
+          except Exception:
+              client.create_bucket(Bucket=bucket)
+          client.put_object(Bucket=bucket, Key=os.environ["CI_ARTIFACT_KEY"], Body=os.environ["CI_ARTIFACT_CONTENT"].encode())
+          '
+          artifacts_json=$(python -c 'import json,sys; print(json.dumps([{"name":"ci-check.txt","key":sys.argv[1]}]))' "$artifact_key")
+          manifest_json=$(python -c 'import json,sys; print(json.dumps({"schemaVersion":1,"jobId":sys.argv[1],"algorithm":"sha256","artifacts":[{"name":"ci-check.txt","key":sys.argv[2],"sizeBytes":int(sys.argv[3]),"sha256":sys.argv[4],"contentType":"text/plain"}]}))' "$project_id" "$artifact_key" "$artifact_size" "$artifact_sha")
+          docker compose exec -T redis redis-cli HSET "nexora:job:$project_id" artifacts "$artifacts_json" artifactManifest "$manifest_json" >/dev/null
+          signed_code=$(curl -sS -o /tmp/artifact-url.json -w "%{http_code}" \\
+            -H "Authorization: Bearer $token" "http://localhost:8080/v1/projects/$project_id/artifacts/0/download-url")
+          echo "verified artifact URL HTTP=$signed_code"; test "$signed_code" = "200"
+          python -c "import json; assert json.load(open('/tmp/artifact-url.json'))['downloadUrl'].startswith('http')"
+
+          docker compose exec -T \\
+            -e CI_ARTIFACT_KEY="$artifact_key" -e CI_ARTIFACT_CONTENT="XEXORA artifact integrity CI fixture" workers python -c '
+          import boto3, os
+          client = boto3.client(
+              "s3",
+              endpoint_url=os.environ["S3_ENDPOINT"],
+              aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+              aws_secret_access_key=os.environ["S3_SECRET_KEY"],
+              region_name=os.getenv("S3_REGION", "us-east-1"),
+          )
+          client.put_object(Bucket=os.environ["S3_BUCKET"], Key=os.environ["CI_ARTIFACT_KEY"], Body=os.environ["CI_ARTIFACT_CONTENT"].encode())
+          '
+          corrupted_code=$(curl -sS -o /tmp/artifact-corrupt.json -w "%{http_code}" \\
+            -H "Authorization: Bearer $token" "http://localhost:8080/v1/projects/$project_id/artifacts/0/download-url")
+          echo "corrupted artifact URL HTTP=$corrupted_code body=$(cat /tmp/artifact-corrupt.json)"
+          test "$corrupted_code" = "409"
+          python -c "import json; assert json.load(open('/tmp/artifact-corrupt.json'))['error']=='artifact_integrity_check_failed'"
+
           # Seed one already-verified fixture so collection CRUD is tested without
           # depending on a live Crossref request in the integration workflow.
           docker compose exec -T redis redis-cli HSET "nexora:user:$user_id:research-sources" "10.1234/ci-fixture" '{"title":"CI Research Fixture","authors":["NEXORA CI"],"year":"2026","containerTitle":"CI Journal","publisher":"NEXORA","type":"journal-article","doi":"10.1234/ci-fixture","url":"https://doi.org/10.1234/ci-fixture","metadataVerified":true,"verificationProvider":"Crossref"}' >/dev/null
