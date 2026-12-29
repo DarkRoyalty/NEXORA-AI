@@ -81,6 +81,7 @@ def test_generate_json_sends_expected_request_and_parses_object():
     assert seen["authorization"] == "Bearer test-secret"
     assert seen["body"]["model"] == "test-model"
     assert seen["body"]["response_format"] == {"type": "json_object"}
+    assert seen["body"]["max_tokens"] == 8192
 
 
 def test_generate_json_rejects_invalid_provider_content():
@@ -108,3 +109,17 @@ def test_provider_health_does_not_expose_api_key():
         "status": "ready",
     }
     assert "test-secret" not in json.dumps(status)
+
+
+
+def test_output_token_limit_is_configurable_and_bounded(monkeypatch):
+    monkeypatch.setenv("AI_MAX_OUTPUT_TOKENS", "4096")
+    assert AISettings.from_env().max_output_tokens == 4096
+
+    monkeypatch.setenv("AI_MAX_OUTPUT_TOKENS", "255")
+    with pytest.raises(ValueError, match="between 256 and 32768"):
+        AISettings.from_env()
+
+    monkeypatch.setenv("AI_MAX_OUTPUT_TOKENS", "not-a-number")
+    with pytest.raises(ValueError, match="must be an integer"):
+        AISettings.from_env()
