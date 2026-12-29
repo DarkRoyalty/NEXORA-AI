@@ -548,68 +548,112 @@ fun main() {
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_version_request"))
                     return@post
                 }
+                val suppliedKey = call.request.headers["Idempotency-Key"]
+                if (suppliedKey != null && !IdempotencyPolicy.isValidKey(suppliedKey)) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "invalid_idempotency_key"))
+                    return@post
+                }
+                val idempotencyKey = suppliedKey ?: UUID.randomUUID().toString()
+                val fingerprintPayload = buildJsonObject {
+                    put("rootProjectId", JsonPrimitive(rootId))
+                    put("description", JsonPrimitive(description))
+                    put("formats", JsonArray(formats.map(::JsonPrimitive)))
+                    put("editedContent", request.editedContent ?: JsonPrimitive(""))
+                }.toString()
+                val fingerprint = IdempotencyPolicy.fingerprint(fingerprintPayload)
+                val idempotencyRedisKey = IdempotencyPolicy.redisKey(user.id, "create-version:$rootId", idempotencyKey)
+                val id = UUID.randomUUID().toString()
+                val createdAt = Instant.now().toString()
+                val message = "New project version accepted and queued."
+                val queuedTemplate = QueuedProject(
+                    id = id, ownerId = user.id, name = "NEXORA project", description = description,
+                    formats = formats, status = "queued", message = message, createdAt = createdAt,
+                    rootProjectId = rootId, versionNumber = 0, sourceVersionId = null,
+                    editedContent = request.editedContent
+                )
+                val historyJson = json.encodeToString(GenerationEvent("queued", message, createdAt))
+                val versionScript = """
+                    local existingFingerprint = redis.call('HGET', KEYS[1], 'fingerprint')
+                    if existingFingerprint then
+                        if existingFingerprint ~= ARGV[1] then return 'CONFLICT' end
+                        return redis.call('HGET', KEYS[1], 'jobId')
+                    end
+                    if redis.call('HGET', KEYS[2], 'ownerId') ~= ARGV[3] then return 'NOT_FOUND' end
+                    local previousId = redis.call('HGET', KEYS[2], 'currentVersionId') or ARGV[9]
+                    local previousKey = 'nexora:job:' .. previousId
+                    if redis.call('HGET', previousKey, 'ownerId') ~= ARGV[3] then return 'NOT_FOUND' end
+                    if not redis.call('GET', KEYS[3]) then
+                        redis.call('SET', KEYS[3], redis.call('ZCARD', KEYS[4]))
+                    end
+                    local versionNumber = redis.call('INCR', KEYS[3])
+                    local name = redis.call('HGET', KEYS[2], 'name') or redis.call('HGET', previousKey, 'name') or 'NEXORA project'
+                    local queued = cjson.decode(ARGV[11])
+                    queued.name = name
+                    queued.versionNumber = versionNumber
+                    queued.sourceVersionId = previousId
+                    redis.call('HSET', ARGV[2],
+                        'id', ARGV[2], 'ownerId', ARGV[3], 'name', name,
+                        'description', ARGV[4], 'formats', ARGV[5], 'status', 'queued',
+                        'message', ARGV[6], 'createdAt', ARGV[7], 'rootProjectId', ARGV[8],
+                        'versionNumber', tostring(versionNumber), 'sourceVersionId', previousId,
+                        'editedContent', ARGV[10])
+                    redis.call('ZADD', KEYS[4], ARGV[12], ARGV[2])
+                    redis.call('LPUSH', KEYS[5], ARGV[13])
+                    redis.call('LPUSH', KEYS[6], cjson.encode(queued))
+                    redis.call('HSET', KEYS[1], 'fingerprint', ARGV[1], 'jobId', ARGV[2])
+                    redis.call('EXPIRE', KEYS[1], ARGV[14])
+                    return ARGV[2]
+                """.trimIndent()
                 try {
-                    val response = redisPool.resource.use { redis ->
-                        val root = redis.hgetAll("nexora:project:$rootId")
-                        if (root.isNullOrEmpty() || root["ownerId"] != user.id) return@use null
-                        val previousId = root["currentVersionId"] ?: rootId
-                        val previous = redis.hgetAll("nexora:job:$previousId")
-                        if (previous.isNullOrEmpty() || previous["ownerId"] != user.id) return@use null
-                        val counterKey = "nexora:project:$rootId:version-counter"
-                        redis.setnx(counterKey, redis.zcard("nexora:project:$rootId:versions").toString())
-                        val versionNumber = redis.incr(counterKey).toInt()
-                        val createdAt = Instant.now().toString()
-                        val id = UUID.randomUUID().toString()
-                        val queued = QueuedProject(
-                            id = id,
-                            ownerId = user.id,
-                            name = root["name"] ?: previous["name"] ?: "NEXORA project",
-                            description = description,
-                            formats = formats,
-                            status = "queued",
-                            message = "New project version accepted and queued.",
-                            createdAt = createdAt,
-                            rootProjectId = rootId,
-                            versionNumber = versionNumber,
-                            sourceVersionId = previousId,
-                            editedContent = request.editedContent
-                        )
-                        redis.hset("nexora:job:$id", mapOf(
-                            "id" to id,
-                            "ownerId" to user.id,
-                            "name" to queued.name,
-                            "description" to description,
-                            "formats" to json.encodeToString(formats),
-                            "status" to "queued",
-                            "message" to queued.message,
-                            "createdAt" to createdAt,
-                            "rootProjectId" to rootId,
-                            "versionNumber" to versionNumber.toString(),
-                            "sourceVersionId" to previousId,
-                            "editedContent" to (request.editedContent?.toString() ?: "")
-                        ))
-                        redis.zadd("nexora:project:$rootId:versions", Instant.parse(createdAt).toEpochMilli().toDouble(), id)
-                        redis.lpush("nexora:job:$id:history", json.encodeToString(GenerationEvent("queued", queued.message, createdAt)))
-                        redis.lpush("nexora:jobs", json.encodeToString(queued))
-                        ProjectJob(
-                            id = id,
-                            name = queued.name,
-                            description = description,
-                            formats = formats,
-                            status = "queued",
-                            message = queued.message,
-                            createdAt = createdAt,
-                            rootProjectId = rootId,
-                            versionNumber = versionNumber,
-                            sourceVersionId = previousId,
-                            content = null
-                        )
+                    val result = redisPool.resource.use { redis ->
+                        redis.eval(
+                            versionScript,
+                            listOf(
+                                idempotencyRedisKey,
+                                "nexora:project:$rootId",
+                                "nexora:project:$rootId:version-counter",
+                                "nexora:project:$rootId:versions",
+                                "nexora:job:$id:history",
+                                "nexora:jobs"
+                            ),
+                            listOf(
+                                fingerprint, id, user.id, description, json.encodeToString(formats),
+                                message, createdAt, rootId, rootId, request.editedContent?.toString() ?: "",
+                                json.encodeToString(queuedTemplate),
+                                Instant.parse(createdAt).toEpochMilli().toString(),
+                                historyJson, IdempotencyPolicy.TTL_SECONDS.toString()
+                            )
+                        ) as String
                     }
-                    if (response == null) {
-                        call.respond(HttpStatusCode.NotFound, mapOf("error" to "project_not_found"))
-                    } else {
-                        call.respond(HttpStatusCode.Accepted, response)
+                    when (result) {
+                        "CONFLICT" -> {
+                            call.respond(HttpStatusCode.Conflict, mapOf("error" to "idempotency_key_reused"))
+                            return@post
+                        }
+                        "NOT_FOUND" -> {
+                            call.respond(HttpStatusCode.NotFound, mapOf("error" to "project_not_found"))
+                            return@post
+                        }
                     }
+                    val stored = redisPool.resource.use { redis -> redis.hgetAll("nexora:job:$result") }
+                    if (stored.isNullOrEmpty() || stored["ownerId"] != user.id) {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "version_persistence_unavailable"))
+                        return@post
+                    }
+                    val response = ProjectJob(
+                        id = stored["id"] ?: result,
+                        name = stored["name"] ?: "NEXORA project",
+                        description = stored["description"] ?: description,
+                        formats = runCatching { json.decodeFromString<List<String>>(stored["formats"] ?: "[]") }.getOrDefault(formats),
+                        status = stored["status"] ?: "queued",
+                        message = stored["message"] ?: message,
+                        createdAt = stored["createdAt"] ?: createdAt,
+                        rootProjectId = stored["rootProjectId"] ?: rootId,
+                        versionNumber = stored["versionNumber"]?.toIntOrNull() ?: 1,
+                        sourceVersionId = stored["sourceVersionId"]
+                    )
+                    call.response.headers.append("Idempotency-Replayed", if (result == id) "false" else "true")
+                    call.respond(HttpStatusCode.Accepted, response)
                 } catch (_: Exception) {
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "version_queue_unavailable"))
                 }
