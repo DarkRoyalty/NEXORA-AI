@@ -132,6 +132,11 @@ jobs:
             -X POST -H "Authorization: Bearer $token" \
             http://localhost:8080/v1/auth/logout)
           echo "logout HTTP=$logout_code"; test "$logout_code" = "204"
+      - name: Dump API and Redis diagnostics on integration failure
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --no-color api redis
       - name: Stop services
         if: always()
         run: docker compose down -v
