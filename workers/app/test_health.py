@@ -53,15 +53,18 @@ def test_artifact_signing_requires_internal_token(monkeypatch):
     from app.main import SignArtifactRequest, sign_artifact
 
     monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-secret")
+    monkeypatch.setattr(worker_main, "verify_artifact_integrity", lambda key, size, digest: None)
     monkeypatch.setattr(worker_main, "create_download_url", lambda key, expires_in=300: "https://files.example/signed")
-    result = sign_artifact(
-        SignArtifactRequest(key="projects/123/report.pdf"),
-        x_internal_token="test-internal-secret",
+    request = SignArtifactRequest(
+        key="projects/123/report.pdf",
+        expected_size_bytes=42,
+        expected_sha256="a" * 64,
     )
+    result = sign_artifact(request, x_internal_token="test-internal-secret")
     assert result["downloadUrl"] == "https://files.example/signed"
 
     try:
-        sign_artifact(SignArtifactRequest(key="projects/123/report.pdf"), x_internal_token="wrong")
+        sign_artifact(SignArtifactRequest(key="projects/123/report.pdf", expected_size_bytes=42, expected_sha256="a" * 64), x_internal_token="wrong")
         assert False, "invalid internal token must be rejected"
     except HTTPException as error:
         assert error.status_code == 401
@@ -73,7 +76,7 @@ def test_artifact_signing_rejects_keys_outside_project_prefix(monkeypatch):
     monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-secret")
     try:
         sign_artifact(
-            SignArtifactRequest(key="private/other-user/report.pdf"),
+            SignArtifactRequest(key="private/other-user/report.pdf", expected_size_bytes=42, expected_sha256="a" * 64),
             x_internal_token="test-internal-secret",
         )
         assert False, "invalid artifact key must be rejected"
@@ -1084,3 +1087,25 @@ def test_queue_worker_keeps_job_when_failure_state_cannot_be_persisted(monkeypat
         asyncio.run(worker_main.queue_worker())
 
     assert removals == []
+
+
+def test_artifact_signing_refuses_to_sign_manifest_mismatch(monkeypatch):
+    from app.main import SignArtifactRequest, sign_artifact
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-secret")
+
+    def reject_integrity(key, size, digest):
+        raise RuntimeError("object does not match manifest")
+
+    monkeypatch.setattr(worker_main, "verify_artifact_integrity", reject_integrity)
+    with pytest.raises(HTTPException) as error:
+        sign_artifact(
+            SignArtifactRequest(
+                key="projects/123/report.pdf",
+                expected_size_bytes=42,
+                expected_sha256="a" * 64,
+            ),
+            x_internal_token="test-internal-secret",
+        )
+    assert error.value.status_code == 409
+    assert error.value.detail == "artifact_integrity_check_failed"
