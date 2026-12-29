@@ -19,6 +19,7 @@ from app.research_sources import attach_research_sources, search_crossref
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
+PROCESSING_QUEUE_KEY = "nexora:jobs:processing"
 redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
 def _set_job_state(job_id: str, status: str, message: str) -> None:
@@ -597,16 +598,38 @@ async def process_and_generate(raw_payload: str) -> None:
     await asyncio.to_thread(_set_job_state, job_id, "completed", "Documents generated and stored. Download links are issued on demand and expire after five minutes.")
 
 
+def recover_processing_jobs() -> int:
+    """Move jobs left in the processing list back to the durable pending queue.
+
+    The current deployment runs one worker consumer. A multi-replica deployment
+    must replace this startup recovery with Redis Streams consumer groups.
+    """
+    recovered = 0
+    while redis_client.rpoplpush(PROCESSING_QUEUE_KEY, QUEUE_KEY):
+        recovered += 1
+    return recovered
+
+
 async def queue_worker() -> None:
     while True:
         try:
-            item = await asyncio.to_thread(redis_client.brpop, QUEUE_KEY, 5)
-            if not item:
+            raw_payload = await asyncio.to_thread(
+                redis_client.brpoplpush, QUEUE_KEY, PROCESSING_QUEUE_KEY, 5
+            )
+            if not raw_payload:
                 continue
-            _, raw_payload = item
+            handled = False
             try:
-                await process_and_generate(raw_payload)
-            except Exception as exc:
+                payload = json.loads(raw_payload)
+                job_id = payload.get("id")
+                if job_id and await asyncio.to_thread(
+                    redis_client.hget, f"nexora:job:{job_id}", "status"
+                ) == "completed":
+                    handled = True
+                else:
+                    await process_and_generate(raw_payload)
+                    handled = True
+            except Exception:
                 try:
                     payload = json.loads(raw_payload)
                     job_id = payload.get("id")
@@ -614,8 +637,11 @@ async def queue_worker() -> None:
                         await asyncio.to_thread(
                             _set_job_state, job_id, "failed", "Generation failed. Please retry or contact support."
                         )
+                        handled = True
                 except Exception:
-                    pass
+                    handled = False
+            if handled:
+                await asyncio.to_thread(redis_client.lrem, PROCESSING_QUEUE_KEY, 1, raw_payload)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -624,6 +650,7 @@ async def queue_worker() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    await asyncio.to_thread(recover_processing_jobs)
     task = asyncio.create_task(queue_worker())
     try:
         yield
