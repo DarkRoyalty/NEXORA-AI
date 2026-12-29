@@ -608,10 +608,17 @@ fun main() {
                     end
                     local versionNumber = redis.call('INCR', KEYS[3])
                     local name = redis.call('HGET', KEYS[2], 'name') or redis.call('HGET', previousKey, 'name') or 'NEXORA project'
-                    local queued = cjson.decode(ARGV[11])
-                    queued.name = name
-                    queued.versionNumber = versionNumber
-                    queued.sourceVersionId = previousId
+                    -- Preserve the original JSON representation of nested arrays.
+                    -- Redis Lua cjson decodes empty JSON arrays as empty tables and
+                    -- re-encodes them as {}, which violates the worker's content schema.
+                    -- Patch only the three scalar metadata fields in the serialized
+                    -- template so arrays (including empty arrays) remain unchanged.
+                    local queuedJson = ARGV[11]
+                    queuedJson = string.gsub(queuedJson, '"name":"NEXORA project"', function()
+                        return '"name":' .. cjson.encode(name)
+                    end)
+                    queuedJson = string.gsub(queuedJson, '"versionNumber":0', '"versionNumber":' .. tostring(versionNumber))
+                    queuedJson = string.gsub(queuedJson, '"sourceVersionId":null', '"sourceVersionId":' .. cjson.encode(previousId))
                     redis.call('HSET', 'nexora:job:' .. ARGV[2],
                         'id', ARGV[2], 'ownerId', ARGV[3], 'name', name,
                         'description', ARGV[4], 'formats', ARGV[5], 'status', 'queued',
@@ -620,7 +627,7 @@ fun main() {
                         'editedContent', ARGV[10])
                     redis.call('ZADD', KEYS[4], ARGV[12], ARGV[2])
                     redis.call('LPUSH', KEYS[5], ARGV[13])
-                    redis.call('LPUSH', KEYS[6], cjson.encode(queued))
+                    redis.call('LPUSH', KEYS[6], queuedJson)
                     redis.call('HSET', KEYS[1], 'fingerprint', ARGV[1], 'jobId', ARGV[2])
                     redis.call('EXPIRE', KEYS[1], ARGV[14])
                     return ARGV[2]
