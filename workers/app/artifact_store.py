@@ -29,7 +29,7 @@ def _client():
     )
 
 
-def _validate_artifact_key(key: str) -> None:
+def validate_artifact_key(key: str) -> None:
     parts = key.split("/")
     if (
         len(parts) != 3
@@ -41,7 +41,7 @@ def _validate_artifact_key(key: str) -> None:
 
 def create_download_url(key: str, expires_in: int = 300) -> str:
     """Create a short-lived URL for a previously stored project artifact."""
-    _validate_artifact_key(key)
+    validate_artifact_key(key)
     if isinstance(expires_in, bool) or not isinstance(expires_in, int):
         raise ValueError("Invalid download URL expiry")
     endpoint = os.getenv("S3_PUBLIC_ENDPOINT", "").strip() or os.getenv("S3_ENDPOINT", "http://minio:9000")
