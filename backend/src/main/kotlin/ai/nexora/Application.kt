@@ -115,26 +115,31 @@ private fun safeArtifactMetadata(raw: String?): JsonElement? = runCatching {
     })
 }.getOrNull()
 
-private fun requestShortLivedArtifactUrl(key: String): String {
+private fun requestShortLivedArtifactUrl(key: String, expectedSizeBytes: Long, expectedSha256: String): String {
     val baseUrl = System.getenv("WORKERS_INTERNAL_URL") ?: "http://localhost:8090"
     val internalToken = System.getenv("INTERNAL_API_TOKEN")?.takeIf { it.isNotBlank() }
         ?: throw IllegalStateException("artifact_signing_unavailable")
     val connection = (URL(baseUrl.removeSuffix("/") + "/internal/artifacts/sign").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 5000
-        readTimeout = 10000
+        readTimeout = 30000
         doOutput = true
         setRequestProperty("Content-Type", "application/json")
         setRequestProperty("Accept", "application/json")
         setRequestProperty("X-Internal-Token", internalToken)
     }
     try {
-        val body = json.encodeToString(mapOf("key" to key))
+        val body = buildJsonObject {
+            put("key", JsonPrimitive(key))
+            put("expected_size_bytes", JsonPrimitive(expectedSizeBytes))
+            put("expected_sha256", JsonPrimitive(expectedSha256))
+        }.toString()
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val response = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) throw IllegalStateException("artifact_signing_unavailable")
-        return json.parseToJsonElement(response).jsonObject["downloadUrl"]?.jsonPrimitive?.content ?: throw IllegalStateException("artifact_signing_unavailable")
+        if (code !in 200..299) throw IllegalStateException("artifact_integrity_or_signing_unavailable")
+        return json.parseToJsonElement(response).jsonObject["downloadUrl"]?.jsonPrimitive?.content
+            ?: throw IllegalStateException("artifact_signing_unavailable")
     } finally {
         connection.disconnect()
     }
@@ -772,10 +777,20 @@ fun main() {
                     call.respond(HttpStatusCode.NotFound, mapOf("error" to "artifact_not_found"))
                     return@get
                 }
+                val manifest = runCatching { json.parseToJsonElement(fields["artifactManifest"] ?: "[]").jsonArray }.getOrNull()
+                val manifestArtifact = manifest?.getOrNull(index)?.let { runCatching { it.jsonObject }.getOrNull() }
+                val manifestKey = manifestArtifact?.get("key")?.jsonPrimitive?.content
+                val expectedSizeBytes = manifestArtifact?.get("sizeBytes")?.jsonPrimitive?.content?.toLongOrNull()
+                val expectedSha256 = manifestArtifact?.get("sha256")?.jsonPrimitive?.content
+                if (manifestKey != key || expectedSizeBytes == null || expectedSizeBytes < 0 ||
+                    expectedSha256 == null || !expectedSha256.matches(Regex("[0-9a-f]{64}"))) {
+                    call.respond(HttpStatusCode.Conflict, mapOf("error" to "artifact_integrity_metadata_missing"))
+                    return@get
+                }
                 val downloadUrl = try {
-                    withContext(Dispatchers.IO) { requestShortLivedArtifactUrl(key) }
+                    withContext(Dispatchers.IO) { requestShortLivedArtifactUrl(key, expectedSizeBytes, expectedSha256) }
                 } catch (_: Exception) {
-                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "artifact_download_unavailable"))
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "artifact_integrity_or_signing_unavailable"))
                     return@get
                 }
                 call.response.headers.append(HttpHeaders.CacheControl, "no-store")
