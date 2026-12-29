@@ -1503,7 +1503,7 @@ def test_ai_provider_generation_pipeline_persists_usage_and_version_artifact_man
 
     monkeypatch.setattr(worker_main, "redis_client", fake_redis)
     monkeypatch.setattr(worker_main, "AIGateway", FakeGateway)
-    monkeypatch.setattr(worker_main, "_set_job_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker_main, "_set_job_state", lambda job_id, status, message, **kwargs: fake_redis.hset(f"nexora:job:{job_id}", {"status": status, "message": message}))
     monkeypatch.setattr(worker_main, "generate_artifacts", lambda **kwargs: [generated_file])
     monkeypatch.setattr(
         worker_main,
@@ -1527,7 +1527,7 @@ def test_ai_provider_generation_pipeline_persists_usage_and_version_artifact_man
     asyncio.run(worker_main.process_and_generate(json.dumps(payload)))
 
     stored = fake_redis.hashes["nexora:job:provider-pipeline-job"]
-    assert stored["status"] == "completed" if "status" in stored else True
+    assert stored["status"] == "completed"
     assert stored["usageAvailable"] == "true"
     assert json.loads(stored["providerUsage"]) == {
         "prompt_tokens": 321,
