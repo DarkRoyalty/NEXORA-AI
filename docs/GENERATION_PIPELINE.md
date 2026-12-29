@@ -53,3 +53,5 @@ The current worker flow does not yet implement the complete commercial workflow 
 - Operational alerting and a durable billing/usage ledger remain future work.
 
 Do not describe these remaining items as implemented until their code and tests are present.
+
+Provider-reported usage is attached to the specific generation job/version. The authenticated project-version list includes `usageAvailable` and `providerUsage` for each version, and terminal generation-history events (`completed` or `failed`) carry the same job-scoped usage metadata. The Android client displays these values beside the matching version and terminal history event; it does not copy usage from the currently selected version onto older or unrelated entries. Older records and providers that omit usage remain explicitly unavailable.
