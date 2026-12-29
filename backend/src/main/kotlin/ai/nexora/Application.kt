@@ -390,7 +390,7 @@ fun main() {
                 val fingerprintPayload = buildJsonObject {
                     put("name", JsonPrimitive(name))
                     put("description", JsonPrimitive(description))
-                    put("formats", JsonArray(formats.map(::JsonPrimitive)))
+                    put("formats", JsonArray(formats.map { JsonPrimitive(it) }))
                 }.toString()
                 val fingerprint = IdempotencyPolicy.fingerprint(fingerprintPayload)
                 val idempotencyRedisKey = IdempotencyPolicy.redisKey(user.id, "create-project", idempotencyKey)
@@ -557,7 +557,7 @@ fun main() {
                 val fingerprintPayload = buildJsonObject {
                     put("rootProjectId", JsonPrimitive(rootId))
                     put("description", JsonPrimitive(description))
-                    put("formats", JsonArray(formats.map(::JsonPrimitive)))
+                    put("formats", JsonArray(formats.map { JsonPrimitive(it) }))
                     put("editedContent", request.editedContent ?: JsonPrimitive(""))
                 }.toString()
                 val fingerprint = IdempotencyPolicy.fingerprint(fingerprintPayload)
