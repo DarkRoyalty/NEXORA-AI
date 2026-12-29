@@ -810,8 +810,8 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                                     Column(Modifier.weight(1f)) {
                                         Text("v${version.versionNumber}  ·  ${version.status}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         Text(version.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 9.sp)
-                                        if (version.usageAvailable && version.providerUsage?.totalTokens != null) {
-                                            Text((if (isRussian) "Токены AI: " else "AI tokens: ") + version.providerUsage.totalTokens, color = AccentBright, fontSize = 9.sp)
+                                        if (version.usageAvailable) {
+                                            ProviderUsageSummaryLine(version.providerUsage, isRussian)
                                         }
                                     }
                                     if (version.isCurrent) Text(if (isRussian) "Текущая" else "Current", color = AccentBright, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -990,8 +990,8 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                             Text(event.status, color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Text(event.message, color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp)
                             if (event.createdAt.isNotBlank()) Text(event.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 9.sp)
-                            if (event.usageAvailable && event.providerUsage?.totalTokens != null) {
-                                Text((if (isRussian) "Токены этой генерации: " else "Tokens for this generation: ") + event.providerUsage.totalTokens, color = AccentBright, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            if (event.usageAvailable) {
+                                ProviderUsageSummaryLine(event.providerUsage, isRussian)
                             }
                         }
                     }
@@ -1094,6 +1094,33 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
         }
     }
 }
+@Composable
+private fun ProviderUsageSummaryLine(
+    usage: ProviderUsageDto?,
+    isRussian: Boolean
+) {
+    if (usage == null) return
+    val parts = buildList {
+        usage.totalTokens?.let {
+            add((if (isRussian) "Всего: " else "Total: ") + String.format(Locale.getDefault(), "%,d", it))
+        }
+        usage.promptTokens?.let {
+            add((if (isRussian) "Вход: " else "Input: ") + String.format(Locale.getDefault(), "%,d", it))
+        }
+        usage.completionTokens?.let {
+            add((if (isRussian) "Выход: " else "Output: ") + String.format(Locale.getDefault(), "%,d", it))
+        }
+    }
+    if (parts.isNotEmpty()) {
+        Text(
+            parts.joinToString(" · "),
+            color = AccentBright,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
 @Composable
 private fun ProviderUsageCard(
     usageAvailable: Boolean,
