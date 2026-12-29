@@ -780,3 +780,34 @@ def test_edited_project_rejects_unknown_citation_style():
     with pytest.raises(ValueError, match="citation style is invalid"):
         _validate_edited_content(content)
 
+
+
+
+def test_ai_generated_content_is_validated_before_rendering(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("AI_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("AI_BASE_URL", "https://provider.example/v1")
+    monkeypatch.setenv("AI_MODEL", "test-model")
+    monkeypatch.setenv("AI_API_KEY", "test-secret")
+
+    class InvalidGateway:
+        async def generate_json(self, *, system: str, prompt: str) -> dict:
+            return {"title": 123, "summary": "Malformed provider output"}
+
+    states = []
+    monkeypatch.setattr(worker_main, "AIGateway", InvalidGateway)
+    monkeypatch.setattr(worker_main, "_set_job_state", lambda job_id, status, message: states.append(status))
+
+    payload = {
+        "id": "invalid-ai-output",
+        "name": "Validation test",
+        "description": "Create a short report.",
+        "formats": ["DOCX"],
+    }
+
+    with pytest.raises(ValueError, match="Edited document content is invalid"):
+        asyncio.run(worker_main.process_and_generate(json.dumps(payload)))
+
+    assert "generating_content" in states
+    assert "creating_files" not in states
