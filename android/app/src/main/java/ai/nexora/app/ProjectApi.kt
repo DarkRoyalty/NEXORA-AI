@@ -263,38 +263,46 @@ object ProjectApi {
         authenticated: Boolean,
         idempotencyKey: String? = null
     ): String {
-        val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 10000
-            readTimeout = 15000
-            setRequestProperty("Accept", "application/json")
-            if (idempotencyKey != null) {
-                setRequestProperty("Idempotency-Key", idempotencyKey)
+        var attempt = 0
+        while (true) {
+            val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 10000
+                readTimeout = 15000
+                setRequestProperty("Accept", "application/json")
+                if (idempotencyKey != null) {
+                    setRequestProperty("Idempotency-Key", idempotencyKey)
+                }
+                if (authenticated) {
+                    val token = accessToken
+                        ?: throw IllegalStateException("authentication_required")
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
             }
-            if (authenticated) {
-                val token = accessToken
-                    ?: throw IllegalStateException("authentication_required")
-                setRequestProperty("Authorization", "Bearer $token")
+            try {
+                if (body != null) {
+                    connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) {
+                    val error = runCatching { JSONObject(responseText).optString("error") }.getOrNull()
+                    throw IllegalStateException(error?.takeIf { it.isNotBlank() } ?: "API error HTTP $code")
+                }
+                return responseText
+            } catch (error: java.io.IOException) {
+                // Retry only keyed operations, preserving the same key if the server
+                // committed the request but the response was lost in transit.
+                if (idempotencyKey == null || attempt >= 1) throw error
+                attempt++
+            } finally {
+                connection.disconnect()
             }
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
-        }
-        try {
-            if (body != null) {
-                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                val error = runCatching { JSONObject(text).optString("error") }.getOrNull()
-                throw IllegalStateException(error?.takeIf { it.isNotBlank() } ?: "API error HTTP $code")
-            }
-            return text
-        } finally {
-            connection.disconnect()
         }
     }
 }
