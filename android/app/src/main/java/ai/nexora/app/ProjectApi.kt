@@ -155,19 +155,29 @@ object ProjectApi {
 
     suspend fun downloadArtifact(projectId: String, artifactIndex: Int, cacheDir: File): File =
         withContext(Dispatchers.IO) {
-            val signedUrl = getArtifactDownloadUrl(projectId, artifactIndex)
-            val connection = (URL(signedUrl).openConnection() as HttpURLConnection).apply {
+            val token = accessToken?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("authentication_required")
+            val url = URL(
+                BuildConfig.API_BASE_URL.trimEnd('/') +
+                    "/v1/projects/$projectId/artifacts/$artifactIndex/download"
+            )
+            val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 15000
-                readTimeout = 30000
-                instanceFollowRedirects = true
+                readTimeout = 120000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/octet-stream")
+                setRequestProperty("Cache-Control", "no-store")
             }
             try {
                 val code = connection.responseCode
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) throw IllegalStateException("authentication_required")
+                if (code == HttpURLConnection.HTTP_NOT_FOUND) throw IllegalStateException("artifact_not_found")
+                if (code == HttpURLConnection.HTTP_CONFLICT) throw IllegalStateException("artifact_integrity_check_failed")
                 if (code !in 200..299) throw IllegalStateException("artifact_download_failed")
                 val declaredLength = connection.contentLengthLong
                 if (declaredLength > 100L * 1024L * 1024L) throw IllegalStateException("artifact_too_large")
-                val target = File.createTempFile("nexora-preview-", ".bin", cacheDir)
+                val target = File.createTempFile("nexora-download-", ".bin", cacheDir)
                 try {
                     connection.inputStream.use { input ->
                         FileOutputStream(target).use { output ->
@@ -179,6 +189,9 @@ object ProjectApi {
                                 total += count
                                 if (total > 100L * 1024L * 1024L) throw IllegalStateException("artifact_too_large")
                                 output.write(buffer, 0, count)
+                            }
+                            if (declaredLength >= 0 && total != declaredLength) {
+                                throw IllegalStateException("artifact_download_incomplete")
                             }
                         }
                     }
