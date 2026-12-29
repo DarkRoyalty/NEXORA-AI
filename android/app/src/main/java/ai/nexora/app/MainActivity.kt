@@ -810,6 +810,9 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                                     Column(Modifier.weight(1f)) {
                                         Text("v${version.versionNumber}  ·  ${version.status}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         Text(version.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 9.sp)
+                                        if (version.usageAvailable && version.providerUsage?.totalTokens != null) {
+                                            Text((if (isRussian) "Токены AI: " else "AI tokens: ") + version.providerUsage.totalTokens, color = AccentBright, fontSize = 9.sp)
+                                        }
                                     }
                                     if (version.isCurrent) Text(if (isRussian) "Текущая" else "Current", color = AccentBright, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -987,6 +990,9 @@ private fun ProjectsScreen(isRussian: Boolean, onCreate: () -> Unit) {
                             Text(event.status, color = AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Text(event.message, color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp)
                             if (event.createdAt.isNotBlank()) Text(event.createdAt.replace("T", " ").substringBefore("."), color = TextMuted, fontSize = 9.sp)
+                            if (event.usageAvailable && event.providerUsage?.totalTokens != null) {
+                                Text((if (isRussian) "Токены этой генерации: " else "Tokens for this generation: ") + event.providerUsage.totalTokens, color = AccentBright, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
