@@ -15,6 +15,8 @@ The asynchronous worker currently performs this sequence:
 9. Persist artifact keys and metadata, mark the job completed, and update the current project version.
 10. Issue short-lived download URLs on demand through the authenticated API and internal signing endpoint.
 
+The Redis list queue uses a pending list and a processing list. A worker atomically moves a message into processing before handling it, acknowledges it only after a terminal outcome is persisted, and requeues messages left in processing when the worker starts again. Completed jobs are skipped if a duplicate delivery is encountered. This recovery currently assumes one worker consumer; scale-out must use Redis Streams consumer groups with pending-entry claiming rather than having replicas reclaim one another's in-flight messages.
+
 The worker does not silently substitute mock AI content. If the provider is not configured, new AI-generation jobs remain in `awaiting_provider`. Edited-content rebuilds can run without an AI provider.
 
 ## AI gateway configuration
@@ -33,7 +35,7 @@ The gateway requests JSON-object output. Provider credentials must never be embe
 The current worker flow does not yet implement the complete commercial workflow described below. These items remain separate work:
 
 - Pre-generation cost estimates and explicit user confirmation.
-- Idempotent job creation and credit reservation/settlement.
+- Idempotent API job creation and credit reservation/settlement. Worker-side duplicate delivery of already completed jobs is skipped; full request-level idempotency keys remain future work.
 - Per-stage actionable error details exposed safely to the client.
 - Retry policy and cleanup/refund handling for partially completed jobs.
 - A formal artifact manifest and integrity verification across every output format.
