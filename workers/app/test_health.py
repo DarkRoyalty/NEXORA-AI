@@ -832,3 +832,74 @@ def test_artifact_signing_rejects_traversal_and_nested_keys(monkeypatch):
             assert False, f"invalid artifact key must be rejected: {key}"
         except HTTPException as error:
             assert error.status_code == 400
+
+
+def test_generation_persists_artifacts_and_marks_project_version(monkeypatch, tmp_path):
+    import asyncio
+    from app.main import process_and_generate
+
+    class FakeRedis:
+        def __init__(self):
+            self.hashes = {}
+
+        def hset(self, key, mapping):
+            self.hashes.setdefault(key, {}).update(mapping)
+
+    fake_redis = FakeRedis()
+    states = []
+    version_updates = []
+    generated_file = tmp_path / "report.docx"
+    generated_file.write_bytes(b"test-docx")
+
+    monkeypatch.setattr(worker_main, "redis_client", fake_redis)
+    monkeypatch.setattr(
+        worker_main,
+        "_set_job_state",
+        lambda job_id, status, message: states.append((status, message)),
+    )
+    monkeypatch.setattr(
+        worker_main,
+        "generate_artifacts",
+        lambda **kwargs: [generated_file],
+    )
+    monkeypatch.setattr(
+        worker_main,
+        "upload_artifacts",
+        lambda job_id, paths: [
+            {"name": paths[0].name, "key": f"projects/{job_id}/{paths[0].name}"}
+        ],
+    )
+    monkeypatch.setattr(
+        worker_main,
+        "_mark_current_version",
+        lambda root_id, version_id, number: version_updates.append((root_id, version_id, number)) or True,
+    )
+
+    payload = {
+        "id": "version-job-2",
+        "rootProjectId": "project-root-1",
+        "versionNumber": 2,
+        "name": "Quarterly report",
+        "description": "Rebuild from edited content.",
+        "formats": ["DOCX"],
+        "editedContent": {
+            "title": "Quarterly report",
+            "summary": "Validated content",
+            "sections": [{"heading": "Results", "body": ["Verified paragraph."]}],
+            "slides": [],
+            "sheets": [],
+            "tables": [],
+        },
+    }
+
+    asyncio.run(process_and_generate(json.dumps(payload)))
+
+    stored = fake_redis.hashes["nexora:job:version-job-2"]
+    assert json.loads(stored["sourceContent"])["title"] == "Quarterly report"
+    assert json.loads(stored["preview"])["title"] == "Quarterly report"
+    assert json.loads(stored["artifacts"]) == [{
+        "name": "report.docx",
+        "key": "projects/version-job-2/report.docx",
+    }]
+    assert states[-1][0] == "completed"
+    assert version_updates == [("project-root-1", "version-job-2", 2)]
