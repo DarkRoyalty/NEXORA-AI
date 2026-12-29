@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import re
 import hashlib
+import tempfile
+import mimetypes
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlparse
@@ -68,6 +70,48 @@ def verify_artifact_integrity(key: str, expected_size_bytes: int, expected_sha25
 
     if total_bytes != expected_size_bytes or digest.hexdigest() != expected_sha256:
         raise RuntimeError("Stored artifact SHA-256 does not match manifest")
+
+
+def prepare_verified_artifact_download(
+    key: str,
+    expected_size_bytes: int,
+    expected_sha256: str,
+    *,
+    max_size_bytes: int = 100 * 1024 * 1024,
+):
+    """Spool one verified object to a bounded temporary file before serving it."""
+    validate_artifact_key(key)
+    if isinstance(expected_size_bytes, bool) or not isinstance(expected_size_bytes, int) or expected_size_bytes < 0:
+        raise ValueError("Invalid expected artifact size")
+    if expected_size_bytes > max_size_bytes:
+        raise ValueError("Artifact exceeds the streaming download limit")
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise ValueError("Invalid expected artifact SHA-256")
+
+    response = _client().get_object(Bucket=os.getenv("S3_BUCKET", "nexora-dev"), Key=key)
+    body = response["Body"]
+    staged = tempfile.TemporaryFile(mode="w+b")
+    digest = hashlib.sha256()
+    total_bytes = 0
+    try:
+        if response.get("ContentLength") != expected_size_bytes:
+            raise RuntimeError("Stored artifact size does not match manifest")
+        for chunk in iter(lambda: body.read(1024 * 1024), b""):
+            total_bytes += len(chunk)
+            if total_bytes > expected_size_bytes or total_bytes > max_size_bytes:
+                raise RuntimeError("Stored artifact exceeds its manifest size")
+            digest.update(chunk)
+            staged.write(chunk)
+        if total_bytes != expected_size_bytes or digest.hexdigest() != expected_sha256:
+            raise RuntimeError("Stored artifact SHA-256 does not match manifest")
+        staged.seek(0)
+        content_type = response.get("ContentType") or mimetypes.guess_type(key)[0] or "application/octet-stream"
+        return staged, content_type
+    except Exception:
+        staged.close()
+        raise
+    finally:
+        body.close()
 
 
 def create_download_url(key: str, expires_in: int = 300) -> str:
