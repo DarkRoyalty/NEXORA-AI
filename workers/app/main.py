@@ -16,10 +16,12 @@ import redis
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
+from urllib.parse import quote
 from pydantic import BaseModel
 
 from app.ai_gateway import AIGateway, AISettings, provider_status
-from app.artifact_store import create_download_url, delete_artifacts, upload_artifacts, validate_artifact_key, verify_artifact_integrity
+from app.artifact_store import create_download_url, delete_artifacts, prepare_verified_artifact_download, upload_artifacts, validate_artifact_key, verify_artifact_integrity
 from app.generation_pipeline import generate_artifacts
 from app.research_sources import attach_research_sources, search_crossref
 
@@ -926,6 +928,52 @@ def sign_artifact(
 class ResearchSearchRequest(BaseModel):
     query: str
     limit: int = 8
+
+
+class StreamArtifactRequest(BaseModel):
+    key: str
+    expected_size_bytes: int
+    expected_sha256: str
+
+
+@app.post("/internal/artifacts/stream")
+def stream_artifact(
+    request: StreamArtifactRequest,
+    x_internal_token: str | None = Header(default=None),
+):
+    expected = os.getenv("INTERNAL_API_TOKEN", "")
+    if not expected or not hmac.compare_digest(x_internal_token or "", expected):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    try:
+        staged, content_type = prepare_verified_artifact_download(
+            request.key, request.expected_size_bytes, request.expected_sha256
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail="invalid_artifact_manifest")
+    except Exception:
+        raise HTTPException(status_code=409, detail="artifact_integrity_check_failed")
+
+    filename = quote(Path(request.key).name)
+    def chunks():
+        try:
+            while True:
+                chunk = staged.read(1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            staged.close()
+
+    return StreamingResponse(
+        chunks(),
+        media_type=content_type,
+        headers={
+            "Content-Length": str(request.expected_size_bytes),
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.post("/internal/research/search")
