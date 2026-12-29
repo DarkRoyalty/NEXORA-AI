@@ -1194,7 +1194,7 @@ def test_queue_worker_atomically_requeues_transient_failure(monkeypatch):
     assert numkeys == 4
     assert args[0] == worker_main.PROCESSING_QUEUE_KEY
     assert args[1] == worker_main.QUEUE_KEY
-    assert json.loads(args[6]) == {"id": "retry-job", "attempt": 1}
+    assert json.loads(args[5]) == {"id": "retry-job", "attempt": 1}
     assert args[8] == "provider_or_network_unavailable"
     assert removals == []
 
