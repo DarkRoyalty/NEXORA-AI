@@ -128,6 +128,10 @@ def test_output_token_limit_is_configurable_and_bounded(monkeypatch):
 
 
 def test_output_token_parameter_can_be_selected_explicitly(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("AI_BASE_URL", "https://provider.example/v1")
+    monkeypatch.setenv("AI_MODEL", "test-model")
+    monkeypatch.setenv("AI_API_KEY", "test-secret")
     monkeypatch.setenv("AI_OUTPUT_TOKEN_PARAMETER", "max_completion_tokens")
     settings = AISettings.from_env()
     assert settings.output_token_parameter == "max_completion_tokens"
