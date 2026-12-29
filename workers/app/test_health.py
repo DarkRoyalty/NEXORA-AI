@@ -1191,11 +1191,12 @@ def test_queue_worker_atomically_requeues_transient_failure(monkeypatch):
 
     assert len(eval_calls) == 1
     _, numkeys, args = eval_calls[0]
-    assert numkeys == 4
+    assert numkeys == 5
     assert args[0] == worker_main.PROCESSING_QUEUE_KEY
     assert args[1] == worker_main.QUEUE_KEY
-    assert json.loads(args[5]) == {"id": "retry-job", "attempt": 1}
-    assert args[8] == "provider_or_network_unavailable"
+    assert args[4] == worker_main.METRICS_KEY
+    assert json.loads(args[6]) == {"id": "retry-job", "attempt": 1}
+    assert args[9] == "provider_or_network_unavailable"
     assert removals == []
 
 
@@ -1289,3 +1290,38 @@ def test_queue_worker_stops_retrying_after_maximum_attempts(monkeypatch):
     assert updates[0][1]["attempt"] == worker_main.MAX_JOB_ATTEMPTS
     assert updates[0][1]["error_code"] == "provider_or_network_unavailable"
     assert removals == [(worker_main.PROCESSING_QUEUE_KEY, 1, raw)]
+
+
+
+def test_internal_metrics_requires_internal_token(monkeypatch):
+    from app.main import internal_metrics
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "metrics-secret")
+    with pytest.raises(HTTPException) as error:
+        internal_metrics(x_internal_token="wrong")
+    assert error.value.status_code == 401
+
+
+def test_internal_metrics_reports_queue_depth_and_generation_counters(monkeypatch):
+    from app.main import internal_metrics
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "metrics-secret")
+
+    class FakeRedis:
+        def hgetall(self, key):
+            assert key == worker_main.METRICS_KEY
+            return {"jobs_completed": "12", "jobs_retried": "3", "retry:provider_temporarily_unavailable": "3"}
+
+        def llen(self, key):
+            return {
+                worker_main.QUEUE_KEY: 4,
+                worker_main.PROCESSING_QUEUE_KEY: 1,
+            }[key]
+
+    monkeypatch.setattr(worker_main, "redis_client", FakeRedis())
+    result = internal_metrics(x_internal_token="metrics-secret")
+    assert result["queue"] == {"pending": 4, "processing": 1}
+    assert result["generation"]["jobs_completed"] == 12
+    assert result["generation"]["jobs_retried"] == 3
+    assert result["generation"]["retry:provider_temporarily_unavailable"] == 3
+    assert result["maxAttempts"] == worker_main.MAX_JOB_ATTEMPTS
