@@ -14,6 +14,8 @@ class FakeS3:
         self.uploads = []
         self.deleted = []
         self.presigned = []
+        self.object_sizes = {}
+        self.corrupt_size_for = None
 
     def head_bucket(self, *, Bucket):
         if self.missing_bucket:
@@ -26,6 +28,13 @@ class FakeS3:
         self.uploads.append((filename, bucket, key, ExtraArgs))
         if key == self.fail_on_upload:
             raise RuntimeError("simulated storage failure")
+        self.object_sizes[(bucket, key)] = Path(filename).stat().st_size
+
+    def head_object(self, *, Bucket, Key):
+        size = self.object_sizes[(Bucket, Key)]
+        if Key == self.corrupt_size_for:
+            size += 1
+        return {"ContentLength": size}
 
     def delete_object(self, *, Bucket, Key):
         self.deleted.append((Bucket, Key))
@@ -124,3 +133,16 @@ def test_create_download_url_rejects_non_integer_expiry(monkeypatch, expiry):
     monkeypatch.setattr(artifact_store.boto3, "client", lambda **kwargs: pytest.fail("signing client must not be created"))
     with pytest.raises(ValueError, match="expiry"):
         artifact_store.create_download_url("projects/job-123/report.pdf", expiry)
+
+
+def test_upload_artifacts_rolls_back_when_storage_integrity_check_fails(tmp_path, monkeypatch):
+    first = tmp_path / "report.pdf"
+    first.write_bytes(b"valid-pdf")
+    client = FakeS3()
+    client.corrupt_size_for = "projects/job-integrity/report.pdf"
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+
+    with pytest.raises(RuntimeError, match="integrity check failed"):
+        artifact_store.upload_artifacts("job-integrity", [first])
+
+    assert client.deleted == [("nexora-dev", "projects/job-integrity/report.pdf")]
