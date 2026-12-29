@@ -613,7 +613,8 @@ async def process_and_generate(raw_payload: str) -> None:
         if prompt_chars > max_prompt_chars:
             raise ValueError("Prepared AI prompt exceeds the configured character limit")
         content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
-        await asyncio.to_thread(_persist_provider_usage, job_id, gateway.last_usage)
+        with suppress(Exception):
+            await asyncio.to_thread(_persist_provider_usage, job_id, getattr(gateway, "last_usage", None))
         if sources:
             content = attach_research_sources(content, sources, payload["formats"])
 
