@@ -4,6 +4,8 @@ import os
 import re
 from datetime import datetime, timezone
 import hmac
+import hashlib
+import mimetypes
 import tempfile
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -576,12 +578,32 @@ async def process_and_generate(raw_payload: str) -> None:
         if not paths:
             raise RuntimeError("No output files were generated")
         artifacts = await asyncio.to_thread(upload_artifacts, job_id, paths)
+        manifest_entries = []
+        for path, artifact in zip(paths, artifacts):
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            manifest_entries.append({
+                "name": artifact["name"],
+                "key": artifact["key"],
+                "sizeBytes": path.stat().st_size,
+                "sha256": digest.hexdigest(),
+                "contentType": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+            })
+        manifest = {
+            "schemaVersion": 1,
+            "jobId": job_id,
+            "algorithm": "sha256",
+            "artifacts": manifest_entries,
+        }
 
     try:
         await asyncio.to_thread(
             redis_client.hset, f"nexora:job:{job_id}",
             mapping={
                 "artifacts": json.dumps(artifacts, ensure_ascii=False),
+                "artifactManifest": json.dumps(manifest, ensure_ascii=False),
             },
         )
         root_project_id = payload.get("rootProjectId") or job_id
@@ -593,7 +615,7 @@ async def process_and_generate(raw_payload: str) -> None:
         with suppress(Exception):
             await asyncio.to_thread(delete_artifacts, artifacts)
         with suppress(Exception):
-            await asyncio.to_thread(redis_client.hdel, f"nexora:job:{job_id}", "artifacts")
+            await asyncio.to_thread(redis_client.hdel, f"nexora:job:{job_id}", "artifacts", "artifactManifest")
         raise
     await asyncio.to_thread(_set_job_state, job_id, "completed", "Documents generated and stored. Download links are issued on demand and expire after five minutes.")
 
