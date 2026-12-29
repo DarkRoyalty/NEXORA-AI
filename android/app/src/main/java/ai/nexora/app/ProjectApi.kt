@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 
 data class ArtifactDto(val name: String)
 data class ProjectVersionDto(
@@ -78,7 +79,7 @@ object ProjectApi {
                 .put("name", name)
                 .put("description", description)
                 .put("formats", JSONArray(formats))
-            parseProject(requestText("/v1/projects", "POST", payload.toString(), authenticated = true))
+            parseProject(requestText("/v1/projects", "POST", payload.toString(), authenticated = true, idempotencyKey = UUID.randomUUID().toString()))
         }
 
     suspend fun getProject(id: String): ProjectJobDto = withContext(Dispatchers.IO) {
@@ -95,7 +96,7 @@ object ProjectApi {
     suspend fun createVersion(rootProjectId: String, description: String, formats: List<String>): ProjectJobDto =
         withContext(Dispatchers.IO) {
             val payload = JSONObject().put("description", description).put("formats", JSONArray(formats))
-            parseProject(requestText("/v1/projects/$rootProjectId/versions", "POST", payload.toString(), authenticated = true))
+            parseProject(requestText("/v1/projects/$rootProjectId/versions", "POST", payload.toString(), authenticated = true, idempotencyKey = UUID.randomUUID().toString()))
         }
 
     suspend fun createEditedVersion(rootProjectId: String, description: String, formats: List<String>, contentJson: String): ProjectJobDto =
@@ -259,13 +260,17 @@ object ProjectApi {
         path: String,
         method: String,
         body: String?,
-        authenticated: Boolean
+        authenticated: Boolean,
+        idempotencyKey: String? = null
     ): String {
         val connection = (URL(BuildConfig.API_BASE_URL.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10000
             readTimeout = 15000
             setRequestProperty("Accept", "application/json")
+            if (idempotencyKey != null) {
+                setRequestProperty("Idempotency-Key", idempotencyKey)
+            }
             if (authenticated) {
                 val token = accessToken
                     ?: throw IllegalStateException("authentication_required")
