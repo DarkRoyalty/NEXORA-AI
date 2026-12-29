@@ -60,6 +60,28 @@ class AIGateway:
     ) -> None:
         self.settings = settings or AISettings.from_env()
         self.transport = transport
+        self.last_usage: dict[str, int] | None = None
+
+    @staticmethod
+    def _normalize_usage(value: object) -> dict[str, int] | None:
+        if not isinstance(value, dict):
+            return None
+        aliases = {
+            "prompt_tokens": ("prompt_tokens", "input_tokens"),
+            "completion_tokens": ("completion_tokens", "output_tokens"),
+            "total_tokens": ("total_tokens",),
+        }
+        normalized: dict[str, int] = {}
+        for target, keys in aliases.items():
+            raw = next((value[key] for key in keys if key in value), None)
+            if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0 or raw > 100_000_000:
+                continue
+            normalized[target] = raw
+        if "total_tokens" not in normalized and (
+            "prompt_tokens" in normalized or "completion_tokens" in normalized
+        ):
+            normalized["total_tokens"] = normalized.get("prompt_tokens", 0) + normalized.get("completion_tokens", 0)
+        return normalized or None
 
     @property
     def available(self) -> bool:
@@ -86,6 +108,7 @@ class AIGateway:
             "response_format": {"type": "json_object"},
             "temperature": 0.3,
         }
+        self.last_usage = None
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(90.0, connect=10.0),
             transport=self.transport,
@@ -94,7 +117,9 @@ class AIGateway:
             response.raise_for_status()
 
         try:
-            content = response.json()["choices"][0]["message"]["content"]
+            response_data = response.json()
+            self.last_usage = self._normalize_usage(response_data.get("usage"))
+            content = response_data["choices"][0]["message"]["content"]
             result = json.loads(content)
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise ProviderResponseError("AI provider returned invalid JSON content") from exc
