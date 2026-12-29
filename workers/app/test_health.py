@@ -1109,3 +1109,138 @@ def test_artifact_signing_refuses_to_sign_manifest_mismatch(monkeypatch):
         )
     assert error.value.status_code == 409
     assert error.value.detail == "artifact_integrity_check_failed"
+
+
+
+def test_generation_error_classifier_retries_provider_timeouts_and_rate_limits():
+    import httpx
+
+    retryable, code, _ = worker_main._classify_generation_error(httpx.TimeoutException("timeout"))
+    assert retryable is True
+    assert code == "provider_or_network_unavailable"
+
+    request = httpx.Request("POST", "https://provider.example/v1/chat/completions")
+    response = httpx.Response(429, request=request)
+    retryable, code, _ = worker_main._classify_generation_error(httpx.HTTPStatusError("rate limited", request=request, response=response))
+    assert retryable is True
+    assert code == "provider_temporarily_unavailable"
+
+
+def test_generation_error_classifier_does_not_retry_permanent_provider_rejection():
+    import httpx
+
+    request = httpx.Request("POST", "https://provider.example/v1/chat/completions")
+    response = httpx.Response(400, request=request)
+    retryable, code, _ = worker_main._classify_generation_error(httpx.HTTPStatusError("bad request", request=request, response=response))
+    assert retryable is False
+    assert code == "provider_request_rejected"
+
+
+def test_generation_error_classifier_does_not_retry_permanent_s3_client_error():
+    from botocore.exceptions import ClientError
+
+    error = ClientError(
+        {"Error": {"Code": "AccessDenied", "Message": "denied"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+        "PutObject",
+    )
+    retryable, code, _ = worker_main._classify_generation_error(error)
+    assert retryable is False
+    assert code == "storage_request_rejected"
+
+
+def test_queue_worker_atomically_requeues_transient_failure(monkeypatch):
+    import asyncio
+
+    raw = json.dumps({"id": "retry-job", "attempt": 0})
+    eval_calls = []
+    removals = []
+
+    class FakeRedis:
+        def __init__(self):
+            self.delivered = False
+
+        def brpoplpush(self, source, destination, timeout):
+            if not self.delivered:
+                self.delivered = True
+                return raw
+            raise asyncio.CancelledError()
+
+        def hget(self, key, field):
+            return "generating"
+
+        def eval(self, script, numkeys, *args):
+            eval_calls.append((script, numkeys, args))
+            return 1
+
+        def lrem(self, key, count, value):
+            removals.append((key, count, value))
+
+    async def transient_failure(_):
+        import httpx
+        raise httpx.TimeoutException("temporary provider timeout")
+
+    async def no_wait(_):
+        return None
+
+    monkeypatch.setattr(worker_main, "redis_client", FakeRedis())
+    monkeypatch.setattr(worker_main, "process_and_generate", transient_failure)
+    monkeypatch.setattr(worker_main.asyncio, "sleep", no_wait)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(worker_main.queue_worker())
+
+    assert len(eval_calls) == 1
+    _, numkeys, args = eval_calls[0]
+    assert numkeys == 4
+    assert args[0] == worker_main.PROCESSING_QUEUE_KEY
+    assert args[1] == worker_main.QUEUE_KEY
+    assert json.loads(args[6]) == {"id": "retry-job", "attempt": 1}
+    assert args[8] == "provider_or_network_unavailable"
+    assert removals == []
+
+
+def test_queue_worker_marks_permanent_failure_with_safe_error_code(monkeypatch):
+    import asyncio
+
+    raw = json.dumps({"id": "invalid-job", "attempt": 0})
+    state_updates = []
+    removals = []
+
+    class FakeRedis:
+        def __init__(self):
+            self.delivered = False
+
+        def brpoplpush(self, source, destination, timeout):
+            if not self.delivered:
+                self.delivered = True
+                return raw
+            raise asyncio.CancelledError()
+
+        def hget(self, key, field):
+            return None
+
+        def hdel(self, key, *fields):
+            return 0
+
+        def lrem(self, key, count, value):
+            removals.append((key, count, value))
+
+    async def permanent_failure(_):
+        raise ValueError("private internal details must not leak")
+
+    def record_state(*args, **kwargs):
+        state_updates.append((args, kwargs))
+
+    monkeypatch.setattr(worker_main, "redis_client", FakeRedis())
+    monkeypatch.setattr(worker_main, "process_and_generate", permanent_failure)
+    monkeypatch.setattr(worker_main, "_set_job_state", record_state)
+    monkeypatch.setattr(worker_main, "_cleanup_failed_job_artifacts", lambda job_id: None)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(worker_main.queue_worker())
+
+    assert state_updates[0][0][1] == "failed"
+    assert state_updates[0][1]["error_code"] == "generation_failed"
+    assert state_updates[0][1]["attempt"] == 1
+    assert "private internal details" not in state_updates[0][0][2]
+    assert removals == [(worker_main.PROCESSING_QUEUE_KEY, 1, raw)]
