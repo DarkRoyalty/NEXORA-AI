@@ -89,6 +89,9 @@ def upload_artifacts(job_id: str, paths: list[Path]) -> list[dict[str, str]]:
             key = f"projects/{job_id}/{path.name}"
             client.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": _content_type(path)})
             result.append({"name": path.name, "key": key})
+            stored = client.head_object(Bucket=bucket, Key=key)
+            if stored.get("ContentLength") != path.stat().st_size:
+                raise RuntimeError(f"Stored artifact integrity check failed: {path.name}")
     except Exception:
         for artifact in result:
             with suppress(Exception):
