@@ -550,6 +550,9 @@ async def process_and_generate(raw_payload: str) -> None:
         if sources:
             content = attach_research_sources(content, sources, payload["formats"])
 
+    # Provider output is untrusted input too: enforce the same bounded Office schema
+    # used for user-edited rebuilds before previews, rendering, or persistence.
+    content = _validate_edited_content(content)
     preview = _build_preview(content)
     content_json = json.dumps(content, ensure_ascii=False)
     metadata = {"preview": json.dumps(preview, ensure_ascii=False)}
