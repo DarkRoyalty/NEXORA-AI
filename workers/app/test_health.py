@@ -964,3 +964,39 @@ def test_generation_rolls_back_uploaded_files_when_version_commit_fails(monkeypa
         "key": "projects/version-rollback-1/report.docx",
     }]
     assert "artifacts" not in fake_redis.hashes["nexora:job:version-rollback-1"]
+
+
+def test_recover_processing_jobs_requeues_interrupted_work(monkeypatch):
+    from app.main import recover_processing_jobs, PROCESSING_QUEUE_KEY, QUEUE_KEY
+
+    class FakeRedis:
+        def __init__(self):
+            self.processing = ["job-oldest", "job-newest"]
+            self.pending = []
+
+        def rpoplpush(self, source, destination):
+            assert source == PROCESSING_QUEUE_KEY
+            assert destination == QUEUE_KEY
+            if not self.processing:
+                return None
+            value = self.processing.pop()
+            self.pending.insert(0, value)
+            return value
+
+    fake = FakeRedis()
+    monkeypatch.setattr(worker_main, "redis_client", fake)
+
+    assert recover_processing_jobs() == 2
+    assert fake.processing == []
+    assert fake.pending == ["job-oldest", "job-newest"]
+
+
+def test_recover_processing_jobs_is_idempotent_when_processing_list_is_empty(monkeypatch):
+    from app.main import recover_processing_jobs
+
+    class FakeRedis:
+        def rpoplpush(self, source, destination):
+            return None
+
+    monkeypatch.setattr(worker_main, "redis_client", FakeRedis())
+    assert recover_processing_jobs() == 0
