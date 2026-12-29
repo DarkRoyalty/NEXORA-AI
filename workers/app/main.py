@@ -786,10 +786,10 @@ async def queue_worker() -> None:
                                 _set_job_state, job_id, "failed", public_message,
                                 error_code=error_code, attempt=attempt + 1,
                             )
-                            await asyncio.to_thread(_cleanup_failed_job_artifacts, job_id)
                             with suppress(Exception):
                                 await asyncio.to_thread(redis_client.hincrby, METRICS_KEY, "jobs_failed", 1)
                                 await asyncio.to_thread(redis_client.hincrby, METRICS_KEY, f"failed:{error_code}", 1)
+                            await asyncio.to_thread(_cleanup_failed_job_artifacts, job_id)
                             handled = True
                 except Exception:
                     # If status persistence or cleanup fails, retain the processing
