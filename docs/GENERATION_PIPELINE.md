@@ -14,7 +14,7 @@ The asynchronous worker currently performs this sequence:
 8. Upload generated files to the S3-compatible artifact store; verify each stored object's byte length and streamed SHA-256 digest against the local file.
 9. Build a versioned artifact manifest containing each file's storage key, byte size, MIME type and SHA-256 digest; persist it with the artifact metadata.
 10. Mark the job completed and update the current project version only after metadata is committed.
-11. Issue short-lived download URLs on demand through the authenticated API and internal signing endpoint.
+11. On each download request, load the matching manifest entry, ask the worker to re-read the stored object, verify its byte length and streamed SHA-256 against the manifest, and only then issue a short-lived URL through the internal signing endpoint.
 
 The Redis list queue uses a pending list and a processing list. A worker atomically moves a message into processing before handling it, acknowledges it only after a terminal outcome is persisted, and requeues messages left in processing when the worker starts again. Completed jobs are skipped if a duplicate delivery is encountered. This recovery currently assumes one worker consumer; scale-out must use Redis Streams consumer groups with pending-entry claiming rather than having replicas reclaim one another's in-flight messages.
 
@@ -39,7 +39,7 @@ The current worker flow does not yet implement the complete commercial workflow 
 - Credit reservation/settlement and cost confirmation remain future work. API job creation and project-version creation now support request-level idempotency through the `Idempotency-Key` header. Keys are scoped to the authenticated user and operation, bound to a normalized request fingerprint, and retained for 24 hours. Reusing a key with the same payload returns the original job; reusing it with a different payload returns HTTP 409. Redis Lua scripts atomically persist the job/version metadata, enqueue the worker message and save the idempotency mapping. The Android `ProjectApi` generates one UUID per create action, sends it in the header, and reuses it for one automatic retry after a transport-level I/O failure. Other clients should likewise reuse the same key when retrying a request; without the header, each request is treated as new.
 - Per-stage actionable error details exposed safely to the client.
 - Retry policy and cleanup/refund handling for partially completed jobs.
-- Verify the manifest again when files are downloaded or periodically during storage audits; upload-time verification now checks both remote byte length and streamed SHA-256, while download-time verification and scheduled audits remain future work.
+- Periodic storage audits remain future work. Upload-time and download-time verification now check remote byte length and streamed SHA-256 against the generated manifest.
 - End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
 - Operational limits, provider usage accounting, observability and alerting.
 
