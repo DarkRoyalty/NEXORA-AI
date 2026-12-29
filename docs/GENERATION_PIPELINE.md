@@ -11,9 +11,10 @@ The asynchronous worker currently performs this sequence:
 5. Reject malformed provider output and validate the structured Office content against the same bounded schema used for edited content.
 6. Build a preview and persist the canonical source content and preview in Redis.
 7. Render the requested editable DOCX, PPTX, XLSX, PDF and/or ZIP artifacts.
-8. Upload generated files to the S3-compatible artifact store.
-9. Persist artifact keys and metadata, mark the job completed, and update the current project version.
-10. Issue short-lived download URLs on demand through the authenticated API and internal signing endpoint.
+8. Upload generated files to the S3-compatible artifact store; verify each stored object's byte length against the local file.
+9. Build a versioned artifact manifest containing each file's storage key, byte size, MIME type and SHA-256 digest; persist it with the artifact metadata.
+10. Mark the job completed and update the current project version only after metadata is committed.
+11. Issue short-lived download URLs on demand through the authenticated API and internal signing endpoint.
 
 The Redis list queue uses a pending list and a processing list. A worker atomically moves a message into processing before handling it, acknowledges it only after a terminal outcome is persisted, and requeues messages left in processing when the worker starts again. Completed jobs are skipped if a duplicate delivery is encountered. This recovery currently assumes one worker consumer; scale-out must use Redis Streams consumer groups with pending-entry claiming rather than having replicas reclaim one another's in-flight messages.
 
@@ -38,7 +39,7 @@ The current worker flow does not yet implement the complete commercial workflow 
 - Idempotent API job creation and credit reservation/settlement. Worker-side duplicate delivery of already completed jobs is skipped; full request-level idempotency keys remain future work.
 - Per-stage actionable error details exposed safely to the client.
 - Retry policy and cleanup/refund handling for partially completed jobs.
-- A formal artifact manifest and integrity verification across every output format.
+- Re-download or stream each stored object and verify its SHA-256 digest against the manifest; the current upload check verifies remote byte length and records the local SHA-256 but does not yet verify the remote object's digest.
 - End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
 - Operational limits, provider usage accounting, observability and alerting.
 
