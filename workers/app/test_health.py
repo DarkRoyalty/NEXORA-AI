@@ -1244,3 +1244,48 @@ def test_queue_worker_marks_permanent_failure_with_safe_error_code(monkeypatch):
     assert state_updates[0][1]["attempt"] == 1
     assert "private internal details" not in state_updates[0][0][2]
     assert removals == [(worker_main.PROCESSING_QUEUE_KEY, 1, raw)]
+
+
+
+def test_queue_worker_stops_retrying_after_maximum_attempts(monkeypatch):
+    import asyncio
+    import httpx
+
+    raw = json.dumps({"id": "retry-exhausted", "attempt": worker_main.MAX_JOB_ATTEMPTS - 1})
+    updates = []
+    removals = []
+
+    class FakeRedis:
+        def __init__(self):
+            self.delivered = False
+
+        def brpoplpush(self, source, destination, timeout):
+            if not self.delivered:
+                self.delivered = True
+                return raw
+            raise asyncio.CancelledError()
+
+        def hget(self, key, field):
+            return "generating"
+
+        def lrem(self, key, count, value):
+            removals.append((key, count, value))
+
+    async def transient_failure(_):
+        raise httpx.TimeoutException("provider timeout")
+
+    def record_state(*args, **kwargs):
+        updates.append((args, kwargs))
+
+    monkeypatch.setattr(worker_main, "redis_client", FakeRedis())
+    monkeypatch.setattr(worker_main, "process_and_generate", transient_failure)
+    monkeypatch.setattr(worker_main, "_set_job_state", record_state)
+    monkeypatch.setattr(worker_main, "_cleanup_failed_job_artifacts", lambda job_id: None)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(worker_main.queue_worker())
+
+    assert updates[0][0][1] == "failed"
+    assert updates[0][1]["attempt"] == worker_main.MAX_JOB_ATTEMPTS
+    assert updates[0][1]["error_code"] == "provider_or_network_unavailable"
+    assert removals == [(worker_main.PROCESSING_QUEUE_KEY, 1, raw)]
