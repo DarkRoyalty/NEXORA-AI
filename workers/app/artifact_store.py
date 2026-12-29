@@ -100,6 +100,20 @@ def upload_artifacts(job_id: str, paths: list[Path]) -> list[dict[str, str]]:
     return result
 
 
+def delete_artifacts(artifacts: list[dict[str, str]]) -> None:
+    """Delete a previously uploaded artifact set after metadata commit failure."""
+    if not artifacts:
+        return
+    for artifact in artifacts:
+        if not isinstance(artifact, dict) or not isinstance(artifact.get("key"), str):
+            raise ValueError("Invalid artifact metadata")
+        validate_artifact_key(artifact["key"])
+    client = _client()
+    bucket = os.getenv("S3_BUCKET", "nexora-dev")
+    for artifact in artifacts:
+        client.delete_object(Bucket=bucket, Key=artifact["key"])
+
+
 def _content_type(path: Path) -> str:
     return {
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
