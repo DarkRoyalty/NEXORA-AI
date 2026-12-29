@@ -1000,3 +1000,75 @@ def test_recover_processing_jobs_is_idempotent_when_processing_list_is_empty(mon
 
     monkeypatch.setattr(worker_main, "redis_client", FakeRedis())
     assert recover_processing_jobs() == 0
+
+
+
+def test_queue_worker_skips_completed_duplicate_and_acknowledges(monkeypatch):
+    import asyncio
+
+    raw = json.dumps({"id": "already-completed"})
+    calls = []
+
+    class FakeRedis:
+        def __init__(self):
+            self.delivered = False
+
+        def brpoplpush(self, source, destination, timeout):
+            if not self.delivered:
+                self.delivered = True
+                return raw
+            raise asyncio.CancelledError()
+
+        def hget(self, key, field):
+            assert key == "nexora:job:already-completed"
+            assert field == "status"
+            return "completed"
+
+        def lrem(self, key, count, value):
+            calls.append((key, count, value))
+
+    async def unexpected_generation(_):
+        raise AssertionError("completed duplicate must not be generated again")
+
+    monkeypatch.setattr(worker_main, "redis_client", FakeRedis())
+    monkeypatch.setattr(worker_main, "process_and_generate", unexpected_generation)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(worker_main.queue_worker())
+
+    assert calls == [(worker_main.PROCESSING_QUEUE_KEY, 1, raw)]
+
+
+def test_queue_worker_keeps_job_when_failure_state_cannot_be_persisted(monkeypatch):
+    import asyncio
+
+    raw = json.dumps({"id": "state-write-failed"})
+    removals = []
+
+    class FakeRedis:
+        def __init__(self):
+            self.delivered = False
+
+        def brpoplpush(self, source, destination, timeout):
+            if not self.delivered:
+                self.delivered = True
+                return raw
+            raise asyncio.CancelledError()
+
+        def lrem(self, key, count, value):
+            removals.append((key, count, value))
+
+    async def failed_generation(_):
+        raise RuntimeError("generation interrupted")
+
+    def failed_state_write(*_args):
+        raise RuntimeError("Redis state unavailable")
+
+    monkeypatch.setattr(worker_main, "redis_client", FakeRedis())
+    monkeypatch.setattr(worker_main, "process_and_generate", failed_generation)
+    monkeypatch.setattr(worker_main, "_set_job_state", failed_state_write)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(worker_main.queue_worker())
+
+    assert removals == []
