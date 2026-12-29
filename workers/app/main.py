@@ -582,10 +582,10 @@ async def process_and_generate(raw_payload: str) -> None:
             "artifacts": json.dumps(artifacts, ensure_ascii=False),
         },
     )
-    await asyncio.to_thread(_set_job_state, job_id, "completed", "Documents generated and stored. Download links are issued on demand and expire after five minutes.")
     root_project_id = payload.get("rootProjectId") or job_id
     version_number = int(payload.get("versionNumber") or 1)
     await asyncio.to_thread(_mark_current_version, root_project_id, job_id, version_number)
+    await asyncio.to_thread(_set_job_state, job_id, "completed", "Documents generated and stored. Download links are issued on demand and expire after five minutes.")
 
 
 async def queue_worker() -> None:
