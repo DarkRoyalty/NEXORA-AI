@@ -115,6 +115,8 @@ private fun safeArtifactMetadata(raw: String?): JsonElement? = runCatching {
     })
 }.getOrNull()
 
+private class ArtifactIntegrityException : RuntimeException()
+
 private fun requestShortLivedArtifactUrl(key: String, expectedSizeBytes: Long, expectedSha256: String): String {
     val baseUrl = System.getenv("WORKERS_INTERNAL_URL") ?: "http://localhost:8090"
     val internalToken = System.getenv("INTERNAL_API_TOKEN")?.takeIf { it.isNotBlank() }
@@ -137,7 +139,8 @@ private fun requestShortLivedArtifactUrl(key: String, expectedSizeBytes: Long, e
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val response = (if (code in 200..299) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) throw IllegalStateException("artifact_integrity_or_signing_unavailable")
+        if (code == HttpURLConnection.HTTP_CONFLICT) throw ArtifactIntegrityException()
+        if (code !in 200..299) throw IllegalStateException("artifact_signing_unavailable")
         return json.parseToJsonElement(response).jsonObject["downloadUrl"]?.jsonPrimitive?.content
             ?: throw IllegalStateException("artifact_signing_unavailable")
     } finally {
@@ -789,8 +792,11 @@ fun main() {
                 }
                 val downloadUrl = try {
                     withContext(Dispatchers.IO) { requestShortLivedArtifactUrl(key, expectedSizeBytes, expectedSha256) }
+                } catch (_: ArtifactIntegrityException) {
+                    call.respond(HttpStatusCode.Conflict, mapOf("error" to "artifact_integrity_check_failed"))
+                    return@get
                 } catch (_: Exception) {
-                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "artifact_integrity_or_signing_unavailable"))
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "artifact_signing_unavailable"))
                     return@get
                 }
                 call.response.headers.append(HttpHeaders.CacheControl, "no-store")
