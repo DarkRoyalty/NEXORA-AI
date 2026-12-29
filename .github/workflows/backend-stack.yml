@@ -81,23 +81,23 @@ jobs:
           # A retried create request with the same idempotency key must return
           # the same job. Reusing the key with a different payload must conflict.
           project_payload='{"name":"CI Idempotency Project","description":"Verify atomic idempotent project creation in CI.","formats":["PDF"]}'
-          project_code=$(curl -sS -o /tmp/project.json -w "%{http_code}" \\
-            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
-            -H "Idempotency-Key: ci-project-create-001" -d "$project_payload" \\
+          project_code=$(curl -sS -o /tmp/project.json -w "%{http_code}" \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ci-project-create-001" -d "$project_payload" \
             http://localhost:8080/v1/projects)
           echo "project create HTTP=$project_code body=$(cat /tmp/project.json)"; test "$project_code" = "202"
           project_id=$(python -c "import json; print(json.load(open('/tmp/project.json'))['id'])")
-          replay_code=$(curl -sS -o /tmp/project-replay.json -w "%{http_code}" \\
-            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
-            -H "Idempotency-Key: ci-project-create-001" -d "$project_payload" \\
+          replay_code=$(curl -sS -o /tmp/project-replay.json -w "%{http_code}" \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ci-project-create-001" -d "$project_payload" \
             http://localhost:8080/v1/projects)
           test "$replay_code" = "202"
           replay_id=$(python -c "import json; print(json.load(open('/tmp/project-replay.json'))['id'])")
           test "$project_id" = "$replay_id"
-          conflict_code=$(curl -sS -o /tmp/project-conflict.json -w "%{http_code}" \\
-            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
-            -H "Idempotency-Key: ci-project-create-001" \\
-            -d '{"name":"Different CI Project","description":"This payload must not reuse the previous idempotency key.","formats":["PDF"]}' \\
+          conflict_code=$(curl -sS -o /tmp/project-conflict.json -w "%{http_code}" \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ci-project-create-001" \
+            -d '{"name":"Different CI Project","description":"This payload must not reuse the previous idempotency key.","formats":["PDF"]}' \
             http://localhost:8080/v1/projects)
           test "$conflict_code" = "409"
           project_count=$(docker compose exec -T redis redis-cli ZCARD "nexora:user:$user_id:projects" | tr -d '\\r')
@@ -106,26 +106,26 @@ jobs:
           # Version retries must not increment the version counter or enqueue
           # a second generation job.
           version_payload='{"description":"Verify atomic idempotent version creation in CI.","formats":["PDF"]}'
-          version_code=$(curl -sS -o /tmp/version.json -w "%{http_code}" \\
-            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
-            -H "Idempotency-Key: ci-version-create-001" -d "$version_payload" \\
+          version_code=$(curl -sS -o /tmp/version.json -w "%{http_code}" \
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ci-version-create-001" -d "$version_payload" \
             "http://localhost:8080/v1/projects/$project_id/versions")
           echo "version create HTTP=$version_code body=$(cat /tmp/version.json)"; test "$version_code" = "202"
           version_id=$(python -c "import json; print(json.load(open('/tmp/version.json'))['id'])")
           version_number=$(python -c "import json; print(json.load(open('/tmp/version.json'))['versionNumber'])")
-          version_replay_code=$(curl -sS -o /tmp/version-replay.json -w "%{http_code}" \\
-            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
-            -H "Idempotency-Key: ci-version-create-001" -d "$version_payload" \\
+          version_replay_code=$(curl -sS -o /tmp/version-replay.json -w "%{http_code}" \
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ci-version-create-001" -d "$version_payload" \
             "http://localhost:8080/v1/projects/$project_id/versions")
           test "$version_replay_code" = "202"
           version_replay_id=$(python -c "import json; print(json.load(open('/tmp/version-replay.json'))['id'])")
           version_replay_number=$(python -c "import json; print(json.load(open('/tmp/version-replay.json'))['versionNumber'])")
           test "$version_id" = "$version_replay_id"
           test "$version_number" = "$version_replay_number"
-          version_conflict_code=$(curl -sS -o /tmp/version-conflict.json -w "%{http_code}" \\
-            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \\
-            -H "Idempotency-Key: ci-version-create-001" \\
-            -d '{"description":"A changed version request must conflict with the original idempotency key.","formats":["PDF"]}' \\
+          version_conflict_code=$(curl -sS -o /tmp/version-conflict.json -w "%{http_code}" \
+            -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ci-version-create-001" \
+            -d '{"description":"A changed version request must conflict with the original idempotency key.","formats":["PDF"]}' \
             "http://localhost:8080/v1/projects/$project_id/versions")
           test "$version_conflict_code" = "409"
           version_count=$(docker compose exec -T redis redis-cli ZCARD "nexora:project:$project_id:versions" | tr -d '\\r')
