@@ -90,7 +90,9 @@ data class ProjectJob(
     val content: JsonElement? = null,
     val errorCode: String? = null,
     val attempt: Int = 0,
-    val maxAttempts: Int = 3
+    val maxAttempts: Int = 3,
+    val usageAvailable: Boolean = false,
+    val providerUsage: JsonElement? = null
 )
 
 @Serializable
@@ -513,7 +515,9 @@ fun main() {
                                 artifacts = safeArtifactMetadata(fields["artifacts"]),
                                 rootProjectId = fields["rootProjectId"] ?: projectId,
                                 versionNumber = fields["versionNumber"]?.toIntOrNull() ?: 1,
-                                sourceVersionId = fields["sourceVersionId"]
+                                sourceVersionId = fields["sourceVersionId"],
+                                usageAvailable = fields["usageAvailable"] == "true",
+                                providerUsage = fields["providerUsage"]?.takeIf { it.isNotBlank() }?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
                             )
                         }
                     }
@@ -877,7 +881,9 @@ fun main() {
                         sourceVersionId = fields["sourceVersionId"],
                         content = fields["sourceContent"]?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() },
                         errorCode = fields["errorCode"]?.takeIf { it.isNotBlank() },
-                        attempt = fields["attempt"]?.toIntOrNull()?.coerceIn(0, 3) ?: 0
+                        attempt = fields["attempt"]?.toIntOrNull()?.coerceIn(0, 3) ?: 0,
+                        usageAvailable = fields["usageAvailable"] == "true",
+                        providerUsage = fields["providerUsage"]?.takeIf { it.isNotBlank() }?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
                     )
                 )
             }
