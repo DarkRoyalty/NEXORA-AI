@@ -9,6 +9,7 @@ from app.ai_gateway import (
     AIGateway,
     ProviderNotConfigured,
     ProviderResponseError,
+    ProviderOutputLimitError,
     provider_status,
 )
 
@@ -123,3 +124,56 @@ def test_output_token_limit_is_configurable_and_bounded(monkeypatch):
     monkeypatch.setenv("AI_MAX_OUTPUT_TOKENS", "not-a-number")
     with pytest.raises(ValueError, match="must be an integer"):
         AISettings.from_env()
+
+
+
+def test_output_token_parameter_can_be_selected_explicitly(monkeypatch):
+    monkeypatch.setenv("AI_OUTPUT_TOKEN_PARAMETER", "max_completion_tokens")
+    settings = AISettings.from_env()
+    assert settings.output_token_parameter == "max_completion_tokens"
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": '{"title":"T"}'}}]
+        })
+
+    gateway = AIGateway(settings, transport=httpx.MockTransport(handler))
+    assert asyncio.run(gateway.generate_json(system="s", prompt="p")) == {"title": "T"}
+    assert seen["body"]["max_completion_tokens"] == settings.max_output_tokens
+    assert "max_tokens" not in seen["body"]
+
+
+def test_output_token_parameter_rejects_unknown_values(monkeypatch):
+    monkeypatch.setenv("AI_OUTPUT_TOKEN_PARAMETER", "max_new_tokens")
+    with pytest.raises(ValueError, match="must be max_tokens or max_completion_tokens"):
+        AISettings.from_env()
+
+
+def test_timeout_configuration_is_bounded(monkeypatch):
+    monkeypatch.setenv("AI_TIMEOUT_SECONDS", "120")
+    assert AISettings.from_env().timeout_seconds == 120
+    monkeypatch.setenv("AI_TIMEOUT_SECONDS", "9")
+    with pytest.raises(ValueError, match="between 10 and 300"):
+        AISettings.from_env()
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "max_tokens", "max_output_tokens"])
+def test_gateway_rejects_truncated_provider_output_and_keeps_usage(finish_reason):
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "choices": [{
+                "finish_reason": finish_reason,
+                "message": {"content": '{"title":"incomplete"'},
+            }],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 8192, "total_tokens": 8232},
+        })
+
+    gateway = AIGateway(configured_settings(), transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderOutputLimitError):
+        asyncio.run(gateway.generate_json(system="s", prompt="p"))
+    assert gateway.last_usage == {
+        "prompt_tokens": 40, "completion_tokens": 8192, "total_tokens": 8232
+    }
