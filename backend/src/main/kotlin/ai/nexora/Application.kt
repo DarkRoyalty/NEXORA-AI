@@ -155,6 +155,15 @@ data class ResearchMergeCollectionsRequest(val fromCollections: List<String>, va
 @Serializable
 data class ResearchDeleteRequest(val dois: List<String>)
 
+@Serializable
+data class ArtifactDownloadResponse(val downloadUrl: String, val expiresIn: Int)
+
+@Serializable
+data class ResearchBulkCollectionResponse(val updated: Int, val missing: Int, val collection: String)
+
+@Serializable
+data class ResearchMergeCollectionsResponse(val moved: Int, val destination: String)
+
 private fun requestResearchSources(query: String, limit: Int = 8): JsonArray {
     val baseUrl = System.getenv("WORKERS_INTERNAL_URL") ?: "http://localhost:8090"
     val internalToken = System.getenv("INTERNAL_API_TOKEN")?.takeIf { it.isNotBlank() }
@@ -686,7 +695,7 @@ fun main() {
                     return@get
                 }
                 call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-                call.respond(mapOf("downloadUrl" to downloadUrl, "expiresIn" to 300))
+                call.respond(ArtifactDownloadResponse(downloadUrl, 300))
             }
             get("/v1/projects/{id}") {
                 val token = call.bearerToken()
@@ -886,7 +895,7 @@ fun main() {
                             updated to missing
                         }
                     }
-                    call.respond(mapOf("updated" to counts.first, "missing" to counts.second, "collection" to collection))
+                    call.respond(ResearchBulkCollectionResponse(counts.first, counts.second, collection))
                 } catch (error: Exception) {
                     System.err.println("Research bulk collection failed: ${error.javaClass.simpleName}: ${error.message}")
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
@@ -917,7 +926,7 @@ fun main() {
                             matching.size
                         }
                     }
-                    call.respond(mapOf("moved" to moved, "destination" to destination))
+                    call.respond(ResearchMergeCollectionsResponse(moved, destination))
                 } catch (_: Exception) {
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "research_library_unavailable"))
                 }
