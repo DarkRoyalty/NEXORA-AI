@@ -1,5 +1,6 @@
 from pathlib import Path
 from io import BytesIO
+import hashlib
 
 import pytest
 from botocore.exceptions import ClientError
@@ -191,3 +192,47 @@ def test_upload_artifacts_rolls_back_when_remote_sha256_mismatches(tmp_path, mon
         artifact_store.upload_artifacts("job-sha", [first])
 
     assert client.deleted == [("nexora-dev", "projects/job-sha/report.pdf")]
+
+
+def test_verify_artifact_integrity_accepts_matching_manifest(tmp_path, monkeypatch):
+    payload = b"verified artifact bytes"
+    key = "projects/job-verify/report.pdf"
+    client = FakeS3()
+    client.object_sizes[("nexora-dev", key)] = len(payload)
+    client.object_data[("nexora-dev", key)] = payload
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+
+    artifact_store.verify_artifact_integrity(key, len(payload), hashlib.sha256(payload).hexdigest())
+
+
+def test_verify_artifact_integrity_rejects_size_mismatch(monkeypatch):
+    payload = b"verified artifact bytes"
+    key = "projects/job-verify-size/report.pdf"
+    client = FakeS3()
+    client.object_sizes[("nexora-dev", key)] = len(payload)
+    client.object_data[("nexora-dev", key)] = payload
+    client.corrupt_size_for = key
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+
+    with pytest.raises(RuntimeError, match="size does not match"):
+        artifact_store.verify_artifact_integrity(key, len(payload), hashlib.sha256(payload).hexdigest())
+
+
+def test_verify_artifact_integrity_rejects_sha256_mismatch(monkeypatch):
+    payload = b"verified artifact bytes"
+    key = "projects/job-verify-sha/report.pdf"
+    client = FakeS3()
+    client.object_sizes[("nexora-dev", key)] = len(payload)
+    client.object_data[("nexora-dev", key)] = payload
+    client.corrupt_content_for = key
+    monkeypatch.setattr(artifact_store, "_client", lambda: client)
+
+    with pytest.raises(RuntimeError, match="SHA-256 does not match"):
+        artifact_store.verify_artifact_integrity(key, len(payload), hashlib.sha256(payload).hexdigest())
+
+
+def test_verify_artifact_integrity_rejects_invalid_manifest_before_storage(monkeypatch):
+    monkeypatch.setattr(artifact_store, "_client", lambda: pytest.fail("storage client must not be created"))
+
+    with pytest.raises(ValueError, match="SHA-256"):
+        artifact_store.verify_artifact_integrity("projects/job-verify/report.pdf", 10, "invalid")
