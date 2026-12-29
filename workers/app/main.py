@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 from app.ai_gateway import AIGateway, AISettings, provider_status
-from app.artifact_store import create_download_url, upload_artifacts
+from app.artifact_store import create_download_url, upload_artifacts, validate_artifact_key
 from app.generation_pipeline import generate_artifacts
 from app.research_sources import attach_research_sources, search_crossref
 
@@ -640,8 +640,9 @@ def sign_artifact(
     expected = os.getenv("INTERNAL_API_TOKEN", "")
     if not expected or not hmac.compare_digest(x_internal_token or "", expected):
         raise HTTPException(status_code=401, detail="unauthorized")
-    parts = request.key.split("/")
-    if len(parts) != 3 or parts[0] != "projects" or not parts[1] or not parts[2]:
+    try:
+        validate_artifact_key(request.key)
+    except ValueError:
         raise HTTPException(status_code=400, detail="invalid_artifact_key")
     try:
         return {"downloadUrl": create_download_url(request.key, expires_in=300)}
