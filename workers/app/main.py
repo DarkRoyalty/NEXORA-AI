@@ -25,6 +25,7 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 QUEUE_KEY = "nexora:jobs"
 PROCESSING_QUEUE_KEY = "nexora:jobs:processing"
 MAX_JOB_ATTEMPTS = 3
+METRICS_KEY = "nexora:metrics:generation"
 redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
 def _set_job_state(
@@ -686,13 +687,15 @@ def _requeue_for_retry(
         })
         redis.call('LPUSH', KEYS[4], event)
         redis.call('LTRIM', KEYS[4], 0, 49)
+        redis.call('HINCRBY', KEYS[5], 'jobs_retried', 1)
+        redis.call('HINCRBY', KEYS[5], 'retry:' .. ARGV[5], 1)
         return 1
     end
     return 0
     """
     return bool(redis_client.eval(
-        script, 4, PROCESSING_QUEUE_KEY, QUEUE_KEY,
-        f"nexora:job:{job_id}", f"nexora:job:{job_id}:history",
+        script, 5, PROCESSING_QUEUE_KEY, QUEUE_KEY,
+        f"nexora:job:{job_id}", f"nexora:job:{job_id}:history", METRICS_KEY,
         raw_payload, next_payload, str(attempt), message, error_code,
         datetime.now(timezone.utc).isoformat(),
     ))
@@ -748,6 +751,9 @@ async def queue_worker() -> None:
                 else:
                     await process_and_generate(raw_payload)
                     handled = True
+                    with suppress(Exception):
+                        if await asyncio.to_thread(redis_client.hget, f"nexora:job:{job_id}", "status") == "completed":
+                            await asyncio.to_thread(redis_client.hincrby, METRICS_KEY, "jobs_completed", 1)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -781,6 +787,9 @@ async def queue_worker() -> None:
                                 error_code=error_code, attempt=attempt + 1,
                             )
                             await asyncio.to_thread(_cleanup_failed_job_artifacts, job_id)
+                            with suppress(Exception):
+                                await asyncio.to_thread(redis_client.hincrby, METRICS_KEY, "jobs_failed", 1)
+                                await asyncio.to_thread(redis_client.hincrby, METRICS_KEY, f"failed:{error_code}", 1)
                             handled = True
                 except Exception:
                     # If status persistence or cleanup fails, retain the processing
@@ -861,6 +870,27 @@ async def internal_research_search(
         return {"sources": sources, "provider": "Crossref", "metadataOnly": True}
     except Exception:
         raise HTTPException(status_code=502, detail="research_provider_unavailable")
+
+
+@app.get("/internal/metrics")
+def internal_metrics(
+    x_internal_token: str | None = Header(default=None),
+):
+    expected = os.getenv("INTERNAL_API_TOKEN", "")
+    if not expected or not hmac.compare_digest(x_internal_token or "", expected):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    try:
+        counters = redis_client.hgetall(METRICS_KEY)
+        return {
+            "queue": {
+                "pending": redis_client.llen(QUEUE_KEY),
+                "processing": redis_client.llen(PROCESSING_QUEUE_KEY),
+            },
+            "generation": {key: int(value) for key, value in counters.items()},
+            "maxAttempts": MAX_JOB_ATTEMPTS,
+        }
+    except (redis.RedisError, TypeError, ValueError):
+        raise HTTPException(status_code=503, detail="metrics_unavailable")
 
 
 @app.get("/health")
