@@ -316,7 +316,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps
-          docker compose logs --no-color api redis
+          docker compose logs --no-color api workers redis
       - name: Stop services
         if: always()
         run: docker compose down -v
