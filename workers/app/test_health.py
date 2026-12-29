@@ -1325,3 +1325,65 @@ def test_internal_metrics_reports_queue_depth_and_generation_counters(monkeypatc
     assert result["generation"]["jobs_retried"] == 3
     assert result["generation"]["retry:provider_temporarily_unavailable"] == 3
     assert result["maxAttempts"] == worker_main.MAX_JOB_ATTEMPTS
+
+
+
+def test_ai_gateway_extracts_provider_token_usage():
+    import asyncio
+    import httpx
+    from app.ai_gateway import AIGateway, AISettings
+
+    def handler(request):
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": '{"title":"T","summary":"S"}'}}],
+            "usage": {"prompt_tokens": 123, "completion_tokens": 45, "total_tokens": 168},
+        })
+
+    settings = AISettings("openai_compatible", "https://provider.example/v1", "test-model", "secret")
+    gateway = AIGateway(settings=settings, transport=httpx.MockTransport(handler))
+    result = asyncio.run(gateway.generate_json(system="system", prompt="brief"))
+    assert result["title"] == "T"
+    assert gateway.last_usage == {"prompt_tokens": 123, "completion_tokens": 45, "total_tokens": 168}
+
+
+def test_ai_gateway_marks_usage_unavailable_when_provider_omits_it():
+    import asyncio
+    import httpx
+    from app.ai_gateway import AIGateway, AISettings
+
+    def handler(request):
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": '{"title":"T","summary":"S"}'}}]
+        })
+
+    settings = AISettings("openai_compatible", "https://provider.example/v1", "test-model", "secret")
+    gateway = AIGateway(settings=settings, transport=httpx.MockTransport(handler))
+    asyncio.run(gateway.generate_json(system="system", prompt="brief"))
+    assert gateway.last_usage is None
+
+
+def test_ai_gateway_normalizes_compatible_input_output_usage():
+    from app.ai_gateway import AIGateway
+
+    assert AIGateway._normalize_usage({"input_tokens": 20, "output_tokens": 10}) == {
+        "prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30
+    }
+    assert AIGateway._normalize_usage({"prompt_tokens": -1, "completion_tokens": True}) is None
+
+
+def test_prompt_limit_configuration_is_bounded(monkeypatch):
+    from app.main import _max_prompt_chars, DEFAULT_MAX_PROMPT_CHARS
+
+    monkeypatch.delenv("AI_MAX_PROMPT_CHARS", raising=False)
+    assert _max_prompt_chars() == DEFAULT_MAX_PROMPT_CHARS
+    monkeypatch.setenv("AI_MAX_PROMPT_CHARS", "999999")
+    with pytest.raises(ValueError, match="between 10000 and 500000"):
+        _max_prompt_chars()
+
+
+def test_project_message_rejects_oversized_description():
+    import json
+
+    payload = {"id": "too-large-description", "description": "x" * 12_001, "formats": ["DOCX"]}
+    with pytest.raises(ValueError, match="12000-character limit"):
+        process_project_message(json.dumps(payload))
