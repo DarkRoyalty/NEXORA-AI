@@ -591,7 +591,7 @@ fun main() {
                     queued.name = name
                     queued.versionNumber = versionNumber
                     queued.sourceVersionId = previousId
-                    redis.call('HSET', ARGV[2],
+                    redis.call('HSET', 'nexora:job:' .. ARGV[2],
                         'id', ARGV[2], 'ownerId', ARGV[3], 'name', name,
                         'description', ARGV[4], 'formats', ARGV[5], 'status', 'queued',
                         'message', ARGV[6], 'createdAt', ARGV[7], 'rootProjectId', ARGV[8],
