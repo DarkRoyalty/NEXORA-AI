@@ -105,7 +105,7 @@ object ProjectApi {
                 .put("description", description)
                 .put("formats", JSONArray(formats))
                 .put("editedContent", JSONObject(contentJson))
-            parseProject(requestText("/v1/projects/$rootProjectId/versions", "POST", payload.toString(), authenticated = true))
+            parseProject(requestText("/v1/projects/$rootProjectId/versions", "POST", payload.toString(), authenticated = true, idempotencyKey = UUID.randomUUID().toString()))
         }
 
     suspend fun listVersions(rootProjectId: String): List<ProjectVersionDto> = withContext(Dispatchers.IO) {
