@@ -26,6 +26,41 @@ QUEUE_KEY = "nexora:jobs"
 PROCESSING_QUEUE_KEY = "nexora:jobs:processing"
 MAX_JOB_ATTEMPTS = 3
 METRICS_KEY = "nexora:metrics:generation"
+DEFAULT_MAX_PROMPT_CHARS = 180_000
+
+
+def _max_prompt_chars() -> int:
+    raw = os.getenv("AI_MAX_PROMPT_CHARS", str(DEFAULT_MAX_PROMPT_CHARS)).strip()
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("AI_MAX_PROMPT_CHARS must be an integer") from exc
+    if not 10_000 <= value <= 500_000:
+        raise ValueError("AI_MAX_PROMPT_CHARS must be between 10000 and 500000")
+    return value
+
+
+def _persist_provider_usage(job_id: str, usage: dict[str, int] | None) -> None:
+    if not usage:
+        redis_client.hset(f"nexora:job:{job_id}", mapping={
+            "usageAvailable": "false",
+            "providerUsage": "",
+        })
+        return
+    mapping = {
+        "usageAvailable": "true",
+        "providerUsage": json.dumps(usage, separators=(",", ":"), sort_keys=True),
+    }
+    for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        if field in usage:
+            mapping[field] = str(usage[field])
+    pipe = redis_client.pipeline()
+    pipe.hset(f"nexora:job:{job_id}", mapping=mapping)
+    for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        if field in usage:
+            pipe.hincrby(METRICS_KEY, f"provider_{field}", usage[field])
+    pipe.hincrby(METRICS_KEY, "provider_usage_reports", 1)
+    pipe.execute()
 redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
 def _set_job_state(
@@ -490,6 +525,8 @@ def process_project_message(raw_payload: str) -> tuple[str, str, str]:
     job_id = payload["id"]
     if not payload.get("description") or not payload.get("formats"):
         raise ValueError("Project description and output formats are required")
+    if not isinstance(payload.get("description"), str) or len(payload["description"]) > 12_000:
+        raise ValueError("Project description exceeds the supported 12000-character limit")
     edited_content = payload.get("editedContent")
     if edited_content is not None:
         _validate_edited_content(edited_content)
@@ -571,7 +608,12 @@ async def process_and_generate(raw_payload: str) -> None:
             + "When revising an existing version, preserve correct and useful material, apply the requested changes, "
             "and do not claim changes that are not reflected in the generated content."
         )
+        max_prompt_chars = _max_prompt_chars()
+        prompt_chars = len(SYSTEM_PROMPT) + len(prompt)
+        if prompt_chars > max_prompt_chars:
+            raise ValueError("Prepared AI prompt exceeds the configured character limit")
         content = await gateway.generate_json(system=SYSTEM_PROMPT, prompt=prompt)
+        await asyncio.to_thread(_persist_provider_usage, job_id, gateway.last_usage)
         if sources:
             content = attach_research_sources(content, sources, payload["formats"])
 
