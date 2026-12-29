@@ -7,7 +7,7 @@ The asynchronous worker currently performs this sequence:
 1. Validate the queued project request and requested output formats.
 2. If the job is a revision, load the saved source version context from Redis.
 3. When the request is research-oriented, retrieve DOI-backed metadata from Crossref.
-4. Call the configured OpenAI-compatible provider from the worker using server-side credentials.
+4. Enforce the worker-side prompt character ceiling (AI_MAX_PROMPT_CHARS, default 180,000; accepted configuration range 10,000–500,000) and call the configured OpenAI-compatible provider from the worker using server-side credentials.
 5. Reject malformed provider output and validate the structured Office content against the same bounded schema used for edited content.
 6. Build a preview and persist the canonical source content and preview in Redis.
 7. Render the requested editable DOCX, PPTX, XLSX, PDF and/or ZIP artifacts.
@@ -35,7 +35,7 @@ The gateway is configured only in the worker environment:
 - `AI_MODEL=your-model-id`
 - `AI_API_KEY` supplied only through the worker's secret environment
 
-The gateway requests JSON-object output. Provider credentials must never be embedded in the Android application, committed to the repository, or returned by API endpoints.
+The gateway requests JSON-object output. The worker stores provider-reported token usage only when the response includes valid usage fields (prompt_tokens/input_tokens, completion_tokens/output_tokens, and/or total_tokens). Missing usage is explicitly recorded as unavailable; it is never estimated from character counts. Aggregate reported token counters are included in the internal metrics endpoint. No monetary cost is calculated because provider/model pricing is not configured as trusted data. Provider credentials must never be embedded in the Android application, committed to the repository, or returned by API endpoints.
 
 ## Remaining production-hardening work
 
@@ -47,6 +47,9 @@ The current worker flow does not yet implement the complete commercial workflow 
 - Credit reservation, settlement and refunds remain future work because no credit ledger is implemented yet.
 - Periodic storage audits remain future work. Upload-time and download-time verification now check remote byte length and streamed SHA-256 against the generated manifest.
 - End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
-- Operational limits, provider usage accounting, observability and alerting.
+- Provider token usage capture and aggregate counters are implemented when the provider returns usage metadata; character-based token estimates and monetary estimates are intentionally not fabricated.
+- Operator-configurable prompt-size ceiling is implemented; per-model output-token limits and price-based spend guardrails require explicit provider capability/pricing configuration.
+- End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
+- Operational alerting and a durable billing/usage ledger remain future work.
 
 Do not describe these remaining items as implemented until their code and tests are present.
