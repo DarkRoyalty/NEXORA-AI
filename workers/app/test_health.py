@@ -1546,3 +1546,143 @@ def test_ai_provider_generation_pipeline_persists_usage_and_version_artifact_man
     assert manifest["artifacts"][0]["sizeBytes"] == len(b"provider-generated-docx")
     assert version_updates == [("provider-pipeline-root", "provider-pipeline-job", 3)]
     assert fake_redis.hashes[worker_main.METRICS_KEY]["provider_total_tokens"] == "408"
+
+
+
+def test_mock_provider_to_real_office_artifact_pipeline(monkeypatch):
+    """Exercise provider HTTP parsing, schema validation, rendering and manifest commit."""
+    import asyncio
+    import hashlib
+    import io
+    import httpx
+    from docx import Document
+    from app.ai_gateway import AIGateway, AISettings
+
+    provider_content = {
+        "title": "End-to-end provider report",
+        "summary": "Generated through the configured provider adapter.",
+        "sections": [{
+            "heading": "Verified pipeline",
+            "body": ["This paragraph was returned by the mock HTTP provider and rendered into DOCX."],
+        }],
+        "slides": [],
+        "sheets": [],
+        "tables": [],
+    }
+    request_log = []
+    def provider_handler(request):
+        request_log.append(request)
+        body = json.loads(request.content)
+        assert body["model"] == "nexora-ci-model"
+        assert body["max_tokens"] == 4096
+        assert body["response_format"] == {"type": "json_object"}
+        return httpx.Response(200, json={
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": json.dumps(provider_content)},
+            }],
+            "usage": {"prompt_tokens": 123, "completion_tokens": 77, "total_tokens": 200},
+        })
+
+    settings = AISettings(
+        provider="openai_compatible",
+        base_url="https://provider.test/v1",
+        model="nexora-ci-model",
+        api_key="ci-provider-secret",
+        max_output_tokens=4096,
+        output_token_parameter="max_tokens",
+        timeout_seconds=45,
+    )
+    gateway = AIGateway(settings, transport=httpx.MockTransport(provider_handler))
+
+    class FakeRedis:
+        def __init__(self):
+            self.hashes = {}
+
+        def hset(self, key, mapping):
+            self.hashes.setdefault(key, {}).update(mapping)
+
+        def eval(self, script, numkeys, job_key, metrics_key, *values):
+            assert numkeys == 2
+            job = self.hashes.setdefault(job_key, {})
+            metrics = self.hashes.setdefault(metrics_key, {})
+            names = ("prompt_tokens", "completion_tokens", "total_tokens")
+            for index, name in enumerate(names):
+                if values[index * 2] == "1":
+                    amount = int(values[index * 2 + 1])
+                    job[name] = str(int(job.get(name, "0")) + amount)
+                    metric_name = "provider_" + name
+                    metrics[metric_name] = str(int(metrics.get(metric_name, "0")) + amount)
+            job["usageAvailable"] = "true"
+            job["providerUsage"] = json.dumps({name: int(job[name]) for name in names if name in job})
+            return 1
+
+    fake_redis = FakeRedis()
+    uploaded_objects = {}
+    version_updates = []
+
+    monkeypatch.setattr(worker_main, "redis_client", fake_redis)
+    monkeypatch.setattr(
+        worker_main.AISettings,
+        "from_env",
+        classmethod(lambda cls: settings),
+    )
+    monkeypatch.setattr(worker_main, "AIGateway", lambda: gateway)
+
+    def set_state(job_id, status, message, **kwargs):
+        fake_redis.hset(f"nexora:job:{job_id}", {"status": status, "message": message})
+
+    def upload(job_id, paths):
+        result = []
+        for path in paths:
+            key = f"projects/{job_id}/{path.name}"
+            uploaded_objects[key] = path.read_bytes()
+            result.append({"name": path.name, "key": key})
+        return result
+
+    monkeypatch.setattr(worker_main, "_set_job_state", set_state)
+    monkeypatch.setattr(worker_main, "upload_artifacts", upload)
+    monkeypatch.setattr(
+        worker_main,
+        "_mark_current_version",
+        lambda root_id, version_id, number: version_updates.append((root_id, version_id, number)) or True,
+    )
+
+    payload = {
+        "id": "provider-real-artifact-e2e",
+        "rootProjectId": "provider-real-artifact-project",
+        "versionNumber": 1,
+        "name": "End-to-end provider report",
+        "description": "Create a concise report with one verified section.",
+        "formats": ["DOCX"],
+    }
+    asyncio.run(worker_main.process_and_generate(json.dumps(payload)))
+
+    stored = fake_redis.hashes["nexora:job:provider-real-artifact-e2e"]
+    assert stored["status"] == "completed"
+    assert len(request_log) == 1
+    assert request_log[0].headers["authorization"] == "Bearer ci-provider-secret"
+    assert stored["usageAvailable"] == "true"
+    assert json.loads(stored["providerUsage"]) == {
+        "prompt_tokens": 123,
+        "completion_tokens": 77,
+        "total_tokens": 200,
+    }
+    assert json.loads(stored["sourceContent"])["title"] == provider_content["title"]
+    artifacts = json.loads(stored["artifacts"])
+    manifest = json.loads(stored["artifactManifest"])
+    assert len(artifacts) == 1
+    artifact_key = artifacts[0]["key"]
+    artifact_bytes = uploaded_objects[artifact_key]
+    assert artifact_bytes.startswith(b"PK")
+    document = Document(io.BytesIO(artifact_bytes))
+    assert document.paragraphs[0].text == provider_content["title"]
+    assert "This paragraph was returned by the mock HTTP provider" in [
+        paragraph.text for paragraph in document.paragraphs
+    ]
+    entry = manifest["artifacts"][0]
+    assert entry["key"] == artifact_key
+    assert entry["sizeBytes"] == len(artifact_bytes)
+    assert entry["sha256"] == hashlib.sha256(artifact_bytes).hexdigest()
+    assert entry["contentType"] == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    assert version_updates == [("provider-real-artifact-project", "provider-real-artifact-e2e", 1)]
