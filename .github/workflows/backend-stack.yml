@@ -242,3 +242,22 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
+
+  worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r workers/requirements.txt
+      - name: Run worker unit and integration tests
+        env:
+          PYTHONPATH: workers
+          AI_PROVIDER: none
+          INTERNAL_API_TOKEN: ci-internal-token-not-for-production
+        run: python -m pytest -q workers/app/test_health.py
