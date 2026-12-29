@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import os
+import re
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlparse
 
 import boto3
-from botocore.exceptions import ClientError
 from botocore.client import Config
+from botocore.exceptions import ClientError
+
+
+_JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\Z")
 
 
 def _client():
@@ -24,11 +29,21 @@ def _client():
     )
 
 
+def _validate_artifact_key(key: str) -> None:
+    parts = key.split("/")
+    if (
+        len(parts) != 3
+        or parts[0] != "projects"
+        or any(not part or part in (".", "..") or "\\\\" in part for part in parts)
+    ):
+        raise ValueError("Invalid artifact key")
+
 
 def create_download_url(key: str, expires_in: int = 300) -> str:
     """Create a short-lived URL for a previously stored project artifact."""
-    if not key.startswith("projects/") or ".." in key.split("/"):
-        raise ValueError("Invalid artifact key")
+    _validate_artifact_key(key)
+    if isinstance(expires_in, bool) or not isinstance(expires_in, int):
+        raise ValueError("Invalid download URL expiry")
     endpoint = os.getenv("S3_PUBLIC_ENDPOINT", "").strip() or os.getenv("S3_ENDPOINT", "http://minio:9000")
     parsed = urlparse(endpoint)
     signing_client = boto3.client(
@@ -48,17 +63,37 @@ def create_download_url(key: str, expires_in: int = 300) -> str:
 
 
 def upload_artifacts(job_id: str, paths: list[Path]) -> list[dict[str, str]]:
+    """Upload a complete artifact set, rolling back partial uploads on failure."""
+    if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id) or job_id in (".", ".."):
+        raise ValueError("Invalid artifact job id")
+    if not paths:
+        return []
+
+    for path in paths:
+        if not isinstance(path, Path) or not path.is_file() or path.name in ("", ".", "..") or "\\\\" in path.name:
+            raise ValueError("Invalid artifact file")
+
     bucket = os.getenv("S3_BUCKET", "nexora-dev")
     client = _client()
     try:
         client.head_bucket(Bucket=bucket)
-    except ClientError:
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code", ""))
+        if code not in ("404", "NoSuchBucket", "NotFound"):
+            raise
         client.create_bucket(Bucket=bucket)
-    result = []
-    for path in paths:
-        key = f"projects/{job_id}/{path.name}"
-        client.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": _content_type(path)})
-        result.append({"name": path.name, "key": key})
+
+    result: list[dict[str, str]] = []
+    try:
+        for path in paths:
+            key = f"projects/{job_id}/{path.name}"
+            client.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": _content_type(path)})
+            result.append({"name": path.name, "key": key})
+    except Exception:
+        for artifact in result:
+            with suppress(Exception):
+                client.delete_object(Bucket=bucket, Key=artifact["key"])
+        raise
     return result
 
 
