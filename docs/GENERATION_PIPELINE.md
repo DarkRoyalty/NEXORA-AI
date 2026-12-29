@@ -18,7 +18,7 @@ The asynchronous worker currently performs this sequence:
 
 The Redis list queue uses a pending list and a processing list. A worker atomically moves a message into processing before handling it, acknowledges it only after a terminal outcome is persisted, and requeues messages left in processing when the worker starts again. Completed jobs are skipped if a duplicate delivery is encountered. This recovery currently assumes one worker consumer; scale-out must use Redis Streams consumer groups with pending-entry claiming rather than having replicas reclaim one another's in-flight messages.
 
-The worker does not silently substitute mock AI content. If the provider is not configured, new AI-generation jobs remain in `awaiting_provider`. Edited-content rebuilds can run without an AI provider.
+Docker Compose explicitly passes the prompt ceiling, output-token ceiling, selected output-token parameter and HTTP timeout into the worker container; the Backend Stack workflow asserts those values are present at runtime. The worker does not silently substitute mock AI content. If the provider is not configured, new AI-generation jobs remain in `awaiting_provider`. Edited-content rebuilds can run without an AI provider.
 
 ## Retry and failure behavior
 
@@ -49,7 +49,7 @@ The current worker flow does not yet implement the complete commercial workflow 
 - Stage-specific UI guidance and operator diagnostics beyond the safe status/error codes and retry history now exposed by the API.
 - Credit reservation, settlement and refunds remain future work because no credit ledger is implemented yet.
 - Periodic storage audits remain future work. Upload-time and download-time verification now check remote byte length and streamed SHA-256 against the generated manifest.
-- End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
+- A deterministic worker pipeline test now exercises an OpenAI-compatible mock HTTP response through provider parsing, schema validation, real DOCX rendering, upload handoff, provider-usage persistence and SHA-256 manifest creation. Separate integration checks cover the real Redis queue, S3-compatible object verification, authenticated API download signing and corruption rejection. A single live-provider-to-Android download test remains future work.
 - Provider token usage capture and aggregate counters are implemented when the provider returns usage metadata; character-based token estimates and monetary estimates are intentionally not fabricated.
 - Operator-configurable prompt-size and requested output-token ceilings are implemented, including explicit selection between the two common OpenAI-compatible output-token parameter names and a bounded request timeout. The output-token setting is a request cap; provider-specific capability verification and price-based spend guardrails still require explicit provider capability/pricing configuration.
 - End-to-end tests that exercise the configured provider, queue, Redis metadata, object storage, signed download and Android client together.
