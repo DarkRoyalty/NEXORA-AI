@@ -811,3 +811,24 @@ def test_ai_generated_content_is_validated_before_rendering(monkeypatch):
 
     assert "generating_content" in states
     assert "creating_files" not in states
+
+
+def test_artifact_signing_rejects_traversal_and_nested_keys(monkeypatch):
+    from app.main import SignArtifactRequest, sign_artifact
+
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-secret")
+    invalid_keys = [
+        "projects/../report.pdf",
+        "projects/job/subdir/report.pdf",
+        "projects/job\\\\report.pdf",
+        "projects//report.pdf",
+    ]
+    for key in invalid_keys:
+        try:
+            sign_artifact(
+                SignArtifactRequest(key=key),
+                x_internal_token="test-internal-secret",
+            )
+            assert False, f"invalid artifact key must be rejected: {key}"
+        except HTTPException as error:
+            assert error.status_code == 400
