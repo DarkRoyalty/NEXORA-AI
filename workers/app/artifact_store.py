@@ -40,6 +40,36 @@ def validate_artifact_key(key: str) -> None:
         raise ValueError("Invalid artifact key")
 
 
+
+def verify_artifact_integrity(key: str, expected_size_bytes: int, expected_sha256: str) -> None:
+    """Verify a stored object against its persisted manifest before issuing a download URL."""
+    validate_artifact_key(key)
+    if isinstance(expected_size_bytes, bool) or not isinstance(expected_size_bytes, int) or expected_size_bytes < 0:
+        raise ValueError("Invalid expected artifact size")
+    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise ValueError("Invalid expected artifact SHA-256")
+
+    bucket = os.getenv("S3_BUCKET", "nexora-dev")
+    client = _client()
+    stored = client.head_object(Bucket=bucket, Key=key)
+    if stored.get("ContentLength") != expected_size_bytes:
+        raise RuntimeError("Stored artifact size does not match manifest")
+
+    remote = client.get_object(Bucket=bucket, Key=key)
+    digest = hashlib.sha256()
+    total_bytes = 0
+    body = remote["Body"]
+    try:
+        for chunk in iter(lambda: body.read(1024 * 1024), b""):
+            total_bytes += len(chunk)
+            digest.update(chunk)
+    finally:
+        body.close()
+
+    if total_bytes != expected_size_bytes or digest.hexdigest() != expected_sha256:
+        raise RuntimeError("Stored artifact SHA-256 does not match manifest")
+
+
 def create_download_url(key: str, expires_in: int = 300) -> str:
     """Create a short-lived URL for a previously stored project artifact."""
     validate_artifact_key(key)
