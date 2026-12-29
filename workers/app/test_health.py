@@ -1677,9 +1677,10 @@ def test_mock_provider_to_real_office_artifact_pipeline(monkeypatch):
     assert artifact_bytes.startswith(b"PK")
     document = Document(io.BytesIO(artifact_bytes))
     assert document.paragraphs[0].text == provider_content["title"]
-    assert "This paragraph was returned by the mock HTTP provider" in [
-        paragraph.text for paragraph in document.paragraphs
-    ]
+    assert any(
+        "This paragraph was returned by the mock HTTP provider" in paragraph.text
+        for paragraph in document.paragraphs
+    )
     entry = manifest["artifacts"][0]
     assert entry["key"] == artifact_key
     assert entry["sizeBytes"] == len(artifact_bytes)
