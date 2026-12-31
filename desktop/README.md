@@ -38,6 +38,7 @@ No API key is required. No account is required. No request leaves the local mach
 - Basic chat UI and runtime settings.
 - Server-sent event token streaming with a stop-generation control.
 - Local GGUF model library: import/copy, SHA-256 fingerprint, model switching, and license/source metadata fields (license is not inferred automatically).
-- No cloud sync, user accounts, telemetry, billing, or remote API.
+- User-managed persistent memory stored in SQLite: add, edit, enable/disable, delete, and inject enabled entries into the local model's system context.
+- No cloud sync, user accounts, telemetry, billing, or remote API. Persistent memory is opt-in and managed manually by the user; it is not automatically extracted from conversations.
 
 This is an early prototype, not a signed installer or production release.
