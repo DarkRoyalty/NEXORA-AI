@@ -393,13 +393,22 @@ class NexoraDesktop(tk.Tk):
                 method="POST",
             )
             response = urllib.request.urlopen(request, timeout=600)
+            # Short read timeout lets the UI cancel even while the model is quiet.
+            try:
+                response.fp.raw._sock.settimeout(1.0)
+            except (AttributeError, OSError):
+                pass
             with self.response_lock:
                 self.active_response = response
             try:
                 self.events.put(("stream_start", chat_id))
                 stream_started = True
-                for raw_line in response:
-                    if cancel_event.is_set():
+                while not cancel_event.is_set():
+                    try:
+                        raw_line = response.readline()
+                    except TimeoutError:
+                        continue
+                    if not raw_line:
                         break
                     line = raw_line.decode("utf-8", errors="replace").strip()
                     if not line or line.startswith(":") or not line.startswith("data:"):
@@ -470,7 +479,7 @@ class NexoraDesktop(tk.Tk):
                             self.transcript.insert("end", "\n[Генерация остановлена]", "system")
                         if not has_answer:
                             self.transcript.insert("end", "Модель не вернула текст.", "system")
-                        self.transcript.insert("end", "\\n\\n")
+                        self.transcript.insert("end", "\n\n")
                         self.transcript.see("end")
                         self.transcript.configure(state="disabled")
                 elif kind == "status":
@@ -490,6 +499,15 @@ class NexoraDesktop(tk.Tk):
         self.after(150, self._poll_events)
 
     def _on_close(self) -> None:
+        if self.cancel_event:
+            self.cancel_event.set()
+        with self.response_lock:
+            response = self.active_response
+        if response is not None:
+            try:
+                response.close()
+            except OSError:
+                pass
         if self.server and self.server.poll() is None:
             self.server.terminate()
             try:
