@@ -28,7 +28,7 @@ Recommended initial context: 4096 tokens; one generation at a time. Streaming us
 5. In Settings, select the path to `llama-server.exe`. Open **Модели → Импортировать GGUF** to add a model to the local library, then activate it. The import is local: the source file is kept and a managed copy is placed under `%LOCALAPPDATA%\\NexoraAI\\models`.
 6. Leave GPU layers at 0 for the first test, then test Vulkan offload incrementally.
 
-No API key is required. No account is required. No request leaves the local machine; the client calls only 127.0.0.1.
+No API key is required. No account is required. No request leaves the local machine; the client calls only 127.0.0.1. Optional document parsers can be installed with `python -m pip install pypdf python-docx` when PDF/DOCX support is needed. TXT and Markdown need no extra packages.
 
 ## Current prototype scope
 
@@ -39,6 +39,7 @@ No API key is required. No account is required. No request leaves the local mach
 - Server-sent event token streaming with a stop-generation control.
 - Local GGUF model library: import/copy, SHA-256 fingerprint, model switching, and license/source metadata fields (license is not inferred automatically).
 - User-managed persistent memory stored in SQLite: add, edit, enable/disable, delete, and inject enabled entries into the local model's system context.
+- Local document library: import TXT/MD directly, PDF via optional `pypdf`, DOCX via optional `python-docx`; preview, remove local index, and attach selected document text to the next question (up to 16,000 characters). Original source files are never modified. Scanned PDFs without a text layer are not OCR-processed.
 - No cloud sync, user accounts, telemetry, billing, or remote API. Persistent memory is opt-in and managed manually by the user; it is not automatically extracted from conversations.
 
 This is an early prototype, not a signed installer or production release.
