@@ -11,6 +11,7 @@
 - [ ] Add trusted-source model downloads with explicit model-card/license review.
 - [x] Add streaming token output and cancellation.
 - [ ] Add document extraction and local file analysis.
+- [x] Add local persistent memory with user-managed add/edit/enable/disable/delete controls.
 - [ ] Add prompt presets and editable system instructions.
 - [ ] Add export/import of conversations.
 - [ ] Package as a signed Windows installer.
