@@ -8,7 +8,7 @@
 - [x] Configurable model/server paths, context, GPU layers and output length.
 - [ ] Verify on the target RX 580 driver and Vulkan runtime.
 - [ ] Add robust model download/import UX and model metadata/license display.
-- [ ] Add streaming token output and cancellation.
+- [x] Add streaming token output and cancellation.
 - [ ] Add document extraction and local file analysis.
 - [ ] Add prompt presets and editable system instructions.
 - [ ] Add export/import of conversations.
