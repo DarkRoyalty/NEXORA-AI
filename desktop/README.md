@@ -1,0 +1,40 @@
+# NEXORA AI Desktop (Local)
+
+Windows 10 x64 local desktop prototype. The desktop client runs without Docker, PostgreSQL, Redis, a remote backend, or a paid AI API.
+
+## Runtime design
+
+- UI: Python 3.11+ / Tkinter (standard library).
+- Inference: external `llama-server.exe` from a Vulkan-enabled llama.cpp build.
+- Model: local GGUF file (initial target: Qwen3 4B Instruct, Q4_K_M).
+- Local endpoint: `http://127.0.0.1:8081/v1/chat/completions`.
+- Persistence: SQLite under `%LOCALAPPDATA%\\NexoraAI\\nexora.sqlite3`.
+- Settings: `%LOCALAPPDATA%\\NexoraAI\\settings.json`.
+
+The app binds inference to loopback only. It does not expose a LAN or public endpoint. Model files and llama.cpp binaries are not committed to this repository.
+
+## Hardware profile
+
+Target test machine: Ryzen 7 2700X, Radeon RX 580 8 GB, 16 GB RAM. Start with GPU layers set to 0 for a known-good CPU baseline. After verifying that the installed llama.cpp build detects the RX 580 through Vulkan, raise GPU layers gradually (for example 10, 20, then 30) while monitoring system RAM and VRAM. Do not assume all layers fit in VRAM: context/KV cache and Windows also consume memory.
+
+Recommended initial context: 4096 tokens; one generation at a time.
+
+## Setup
+
+1. Install 64-bit Python 3.11 or newer.
+2. Download a Windows Vulkan build of llama.cpp from its official releases and extract it, keeping `llama-server.exe` and its runtime DLLs together.
+3. Download a compatible Qwen3 4B Instruct GGUF quantization (Q4_K_M) from a trusted model publisher. Check the model card and license before redistribution.
+4. Start `run-local.ps1` from this folder, or run `python nexora_desktop.py`.
+5. In Settings, select the paths to `llama-server.exe` and the GGUF model. Leave GPU layers at 0 for the first test, then test Vulkan offload incrementally.
+
+No API key is required. No account is required. No request leaves the local machine; the client calls only 127.0.0.1.
+
+## Current prototype scope
+
+- Local model process lifecycle.
+- Loopback-only OpenAI-compatible chat request.
+- SQLite chat/message persistence.
+- Basic chat UI and runtime settings.
+- No cloud sync, user accounts, telemetry, billing, or remote API.
+
+This is an early prototype, not a signed installer or production release.
