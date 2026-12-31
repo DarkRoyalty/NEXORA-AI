@@ -7,7 +7,8 @@
 - [x] SQLite persistence for chats and messages.
 - [x] Configurable model/server paths, context, GPU layers and output length.
 - [ ] Verify on the target RX 580 driver and Vulkan runtime.
-- [ ] Add robust model download/import UX and model metadata/license display.
+- [x] Add local GGUF import/library UX, model switching, SHA-256 fingerprint and license/source metadata display.
+- [ ] Add trusted-source model downloads with explicit model-card/license review.
 - [x] Add streaming token output and cancellation.
 - [ ] Add document extraction and local file analysis.
 - [ ] Add prompt presets and editable system instructions.
