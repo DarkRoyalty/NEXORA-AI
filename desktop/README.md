@@ -25,7 +25,8 @@ Recommended initial context: 4096 tokens; one generation at a time. Streaming us
 2. Download a Windows Vulkan build of llama.cpp from its official releases and extract it, keeping `llama-server.exe` and its runtime DLLs together.
 3. Download a compatible Qwen3 4B Instruct GGUF quantization (Q4_K_M) from a trusted model publisher. Check the model card and license before redistribution.
 4. Start `run-local.ps1` from this folder, or run `python nexora_desktop.py`.
-5. In Settings, select the paths to `llama-server.exe` and the GGUF model. Leave GPU layers at 0 for the first test, then test Vulkan offload incrementally.
+5. In Settings, select the path to `llama-server.exe`. Open **Модели → Импортировать GGUF** to add a model to the local library, then activate it. The import is local: the source file is kept and a managed copy is placed under `%LOCALAPPDATA%\\NexoraAI\\models`.
+6. Leave GPU layers at 0 for the first test, then test Vulkan offload incrementally.
 
 No API key is required. No account is required. No request leaves the local machine; the client calls only 127.0.0.1.
 
@@ -36,6 +37,7 @@ No API key is required. No account is required. No request leaves the local mach
 - SQLite chat/message persistence.
 - Basic chat UI and runtime settings.
 - Server-sent event token streaming with a stop-generation control.
+- Local GGUF model library: import/copy, SHA-256 fingerprint, model switching, and license/source metadata fields (license is not inferred automatically).
 - No cloud sync, user accounts, telemetry, billing, or remote API.
 
 This is an early prototype, not a signed installer or production release.
