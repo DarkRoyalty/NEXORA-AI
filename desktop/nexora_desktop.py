@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -29,6 +31,7 @@ def load_settings() -> dict:
         "gpu_layers": 0,
         "max_tokens": 768,
         "temperature": 0.7,
+        "models": [],
     }
     try:
         stored = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
@@ -142,6 +145,7 @@ class NexoraDesktop(tk.Tk):
         self.status = tk.Label(header, text="● Локальная модель не запущена",
                                bg="#191522", fg="#c5b8d4", font=("Segoe UI", 9))
         self.status.pack(side="left", padx=10)
+        ttk.Button(header, text="Модели", command=self._open_model_manager).pack(side="right", padx=(0, 8), pady=10)
         ttk.Button(header, text="Настройки", command=self._open_settings).pack(side="right", padx=14, pady=10)
 
         body = tk.Frame(self, bg="#111018")
@@ -217,6 +221,186 @@ class NexoraDesktop(tk.Tk):
         if selection and selection[0] < len(self.chat_ids):
             self.current_chat = self.chat_ids[selection[0]]
             self._load_current_chat()
+
+    def _model_entries(self) -> list[dict]:
+        entries = self.settings.get("models", [])
+        if not isinstance(entries, list):
+            entries = []
+        cleaned = [item for item in entries if isinstance(item, dict) and item.get("path")]
+        legacy = str(self.settings.get("model_path", "")).strip()
+        if legacy and Path(legacy).is_file() and not any(item.get("path") == legacy for item in cleaned):
+            cleaned.insert(0, {
+                "id": "legacy-" + hashlib.sha1(legacy.encode("utf-8")).hexdigest()[:10],
+                "name": Path(legacy).stem,
+                "path": legacy,
+                "size_bytes": Path(legacy).stat().st_size,
+                "sha256": "",
+                "license": "Не указана — проверь карточку модели",
+                "source": "",
+            })
+            self.settings["models"] = cleaned
+            save_settings(self.settings)
+        return cleaned
+
+    def _open_model_manager(self) -> None:
+        win = tk.Toplevel(self)
+        win.title("Библиотека моделей — NEXORA AI")
+        win.geometry("760x510")
+        win.minsize(650, 420)
+        win.configure(bg="#191522")
+        win.transient(self)
+        tk.Label(win, text="Локальная библиотека GGUF", bg="#191522", fg="#f18bd2",
+                 font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=16, pady=(14, 4))
+        tk.Label(win, text="Импортируй файл GGUF с диска. Файл копируется в папку NEXORA AI; исходник не удаляется.",
+                 bg="#191522", fg="#b6a8c8", wraplength=700, justify="left").pack(anchor="w", padx=16, pady=(0, 10))
+        body = tk.Frame(win, bg="#191522")
+        body.pack(fill="both", expand=True, padx=16, pady=4)
+        listing = tk.Listbox(body, bg="#211d2b", fg="#eeeaf5", selectbackground="#713d79",
+                             borderwidth=0, highlightthickness=0, font=("Segoe UI", 10))
+        listing.pack(side="left", fill="both", expand=True)
+        detail = tk.Text(body, width=38, wrap="word", bg="#17131f", fg="#eeeaf5",
+                         relief="flat", padx=12, pady=10, font=("Segoe UI", 9), state="disabled")
+        detail.pack(side="left", fill="both", padx=(10, 0))
+
+        def entries():
+            return self._model_entries()
+
+        def show_detail(_event=None):
+            selected = listing.curselection()
+            models = entries()
+            if not selected or selected[0] >= len(models):
+                return
+            item = models[selected[0]]
+            size = int(item.get("size_bytes") or 0)
+            size_text = f"{size / (1024 ** 3):.2f} ГБ" if size else "неизвестен"
+            active = "Да" if item.get("path") == self.settings.get("model_path") else "Нет"
+            content = (
+                f"Название: {item.get('name', 'Модель')}\n\n"
+                f"Файл: {item.get('path', '')}\n\n"
+                f"Размер: {size_text}\n\n"
+                f"SHA-256: {item.get('sha256') or 'не рассчитан'}\n\n"
+                f"Лицензия: {item.get('license') or 'Не указана — проверь карточку модели'}\n\n"
+                f"Источник: {item.get('source') or 'Не указан'}\n\n"
+                f"Активна: {active}\n\n"
+                "Важно: наличие файла не подтверждает лицензию или происхождение модели. "
+                "Перед использованием проверь model card и условия распространения."
+            )
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            detail.insert("end", content)
+            detail.configure(state="disabled")
+
+        def refresh(select_path: str | None = None):
+            listing.delete(0, "end")
+            models = entries()
+            for item in models:
+                active = item.get("path") == self.settings.get("model_path")
+                listing.insert("end", ("● " if active else "  ") + item.get("name", "Модель"))
+            if models:
+                idx = next((i for i, item in enumerate(models) if item.get("path") == select_path), 0)
+                listing.selection_set(idx)
+                show_detail()
+            else:
+                detail.configure(state="normal")
+                detail.delete("1.0", "end")
+                detail.insert("end", "Пока нет импортированных моделей.\n\nНажми «Импортировать GGUF».")
+                detail.configure(state="disabled")
+
+        listing.bind("<<ListboxSelect>>", show_detail)
+
+        def activate():
+            selected = listing.curselection()
+            models = entries()
+            if not selected or selected[0] >= len(models):
+                messagebox.showinfo("Модели", "Сначала выбери модель.", parent=win)
+                return
+            item = models[selected[0]]
+            path = Path(item["path"])
+            if not path.is_file():
+                messagebox.showerror("Модели", "Файл модели не найден. Импортируй его заново.", parent=win)
+                return
+            self.settings["model_path"] = str(path)
+            save_settings(self.settings)
+            refresh(str(path))
+            self._set_status("Активная модель изменена. Перезапусти модель для применения.")
+            messagebox.showinfo("Модели", f"Активна модель: {item.get('name', path.stem)}\nПерезапусти локальную модель, чтобы применить выбор.", parent=win)
+
+        def import_model():
+            source = filedialog.askopenfilename(
+                parent=win, title="Выбери модель GGUF",
+                filetypes=[("Модели GGUF", "*.gguf"), ("Все файлы", "*.*")]
+            )
+            if not source:
+                return
+            source_path = Path(source)
+            if source_path.suffix.lower() != ".gguf":
+                messagebox.showerror("Импорт модели", "Поддерживаются только файлы .gguf.", parent=win)
+                return
+            if any(item.get("path") == str(source_path) for item in entries()):
+                messagebox.showinfo("Импорт модели", "Этот файл уже есть в библиотеке.", parent=win)
+                return
+            import_button.configure(state="disabled")
+            progress.set("Импортируем файл и рассчитываем SHA-256…")
+
+            def worker():
+                try:
+                    models_dir = APP_DIR / "models"
+                    models_dir.mkdir(parents=True, exist_ok=True)
+                    digest = hashlib.sha256()
+                    with source_path.open("rb") as src:
+                        while True:
+                            chunk = src.read(4 * 1024 * 1024)
+                            if not chunk:
+                                break
+                            digest.update(chunk)
+                    sha = digest.hexdigest()
+                    destination = models_dir / f"{source_path.stem}-{sha[:8]}.gguf"
+                    if not destination.exists():
+                        shutil.copy2(source_path, destination)
+                    item = {
+                        "id": sha[:16],
+                        "name": source_path.stem,
+                        "path": str(destination),
+                        "size_bytes": destination.stat().st_size,
+                        "sha256": sha,
+                        "license": "Не указана — проверь карточку модели",
+                        "source": "",
+                    }
+                    self.events.put(("model_import_done", item))
+                except OSError as exc:
+                    self.events.put(("model_import_error", str(exc)))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def remove_entry():
+            selected = listing.curselection()
+            models = entries()
+            if not selected or selected[0] >= len(models):
+                return
+            item = models[selected[0]]
+            if not messagebox.askyesno("Убрать из библиотеки", "Убрать запись из библиотеки? Сам файл на диске останется.", parent=win):
+                return
+            models.pop(selected[0])
+            self.settings["models"] = models
+            if self.settings.get("model_path") == item.get("path"):
+                self.settings["model_path"] = ""
+            save_settings(self.settings)
+            refresh()
+
+        actions = tk.Frame(win, bg="#191522")
+        actions.pack(fill="x", padx=16, pady=(8, 4))
+        import_button = ttk.Button(actions, text="Импортировать GGUF", command=import_model)
+        import_button.pack(side="left")
+        ttk.Button(actions, text="Сделать активной", command=activate).pack(side="left", padx=8)
+        ttk.Button(actions, text="Убрать запись", command=remove_entry).pack(side="left")
+        progress = tk.StringVar(value="Импорт не выполняется.")
+        tk.Label(win, textvariable=progress, bg="#191522", fg="#b6a8c8").pack(anchor="w", padx=16, pady=(4, 12))
+        refresh()
+        self.model_manager_window = win
+        self.model_manager_refresh = refresh
+        self.model_manager_progress = progress
+        self.model_manager_import_button = import_button
+        win.grab_set()
 
     def _open_settings(self) -> None:
         win = tk.Toplevel(self)
@@ -482,6 +666,27 @@ class NexoraDesktop(tk.Tk):
                         self.transcript.insert("end", "\n\n")
                         self.transcript.see("end")
                         self.transcript.configure(state="disabled")
+                elif kind == "model_import_done":
+                    item = value
+                    models = self._model_entries()
+                    if not any(model.get("id") == item.get("id") for model in models):
+                        models.append(item)
+                    self.settings["models"] = models
+                    save_settings(self.settings)
+                    window = getattr(self, "model_manager_window", None)
+                    if window is not None and window.winfo_exists():
+                        self.model_manager_refresh(item.get("path"))
+                        self.model_manager_progress.set("Импорт завершён. Проверь лицензию в карточке модели.")
+                        self.model_manager_import_button.configure(state="normal")
+                    self._set_status("Модель добавлена в локальную библиотеку.")
+                elif kind == "model_import_error":
+                    window = getattr(self, "model_manager_window", None)
+                    if window is not None and window.winfo_exists():
+                        self.model_manager_progress.set("Ошибка импорта.")
+                        self.model_manager_import_button.configure(state="normal")
+                        messagebox.showerror("Импорт модели", value, parent=window)
+                    else:
+                        messagebox.showerror("Импорт модели", value)
                 elif kind == "status":
                     self._set_status(value)
                 elif kind == "error":
