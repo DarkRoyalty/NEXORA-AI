@@ -16,8 +16,13 @@ AI Office & Document Generation Platform.
 - `workers/` — Python AI gateway, document generators and queue worker
 - `contracts/` — API and JSON schemas
 - `docs/` — product, architecture, security and generation specifications
+- `desktop/` — Windows local-first desktop prototype (no Docker or remote AI API required)
 
-## Run the local API stack
+## Run the Windows local AI desktop prototype
+
+The `desktop/` client is a separate local-first path for Windows 10 x64. It uses Python/Tkinter, a local GGUF model through `llama-server.exe`, and SQLite under `%LOCALAPPDATA%\\NexoraAI`. It binds the model API to `127.0.0.1` only and does not require the Kotlin API, Docker, PostgreSQL, Redis, MinIO, user accounts, or a paid provider. Setup instructions and the current prototype limitations are documented in [`desktop/README.md`](desktop/README.md). The existing Android/server stack below is retained for a future public multi-user release; it is not required by the desktop prototype.
+
+## Run the local API stack (server development path)
 
 The repository includes a local Docker Compose stack: PostgreSQL, Redis, SeaweedFS (S3-compatible), the Kotlin API and the Python worker. Authentication works without an AI provider.
 
