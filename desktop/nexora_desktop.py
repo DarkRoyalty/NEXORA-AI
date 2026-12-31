@@ -196,9 +196,9 @@ class LocalStore:
             if remaining <= 0:
                 break
             snippet = content[:remaining]
-            parts.append(f"--- Документ: {title} ---\\n{snippet}")
+            parts.append(f"--- Документ: {title} ---\n{snippet}")
             used += len(snippet)
-        return "\\n\\n".join(parts)
+        return "\n\n".join(parts)
 
     def delete_document(self, document_id: int) -> None:
         with self.lock, self.db:
