@@ -452,7 +452,7 @@ class NexoraDesktop(tk.Tk):
                 if kind == "stream_start":
                     if value == self.current_chat:
                         self.transcript.configure(state="normal")
-                        self.transcript.insert("end", "NEXORA\\n", "assistant")
+                        self.transcript.insert("end", "NEXORA\n", "assistant")
                         self.transcript.see("end")
                         self.transcript.configure(state="disabled")
                 elif kind == "delta":
@@ -467,7 +467,7 @@ class NexoraDesktop(tk.Tk):
                     if chat_id == self.current_chat:
                         self.transcript.configure(state="normal")
                         if cancelled:
-                            self.transcript.insert("end", "\\n[Генерация остановлена]", "system")
+                            self.transcript.insert("end", "\n[Генерация остановлена]", "system")
                         if not has_answer:
                             self.transcript.insert("end", "Модель не вернула текст.", "system")
                         self.transcript.insert("end", "\\n\\n")
@@ -476,7 +476,7 @@ class NexoraDesktop(tk.Tk):
                 elif kind == "status":
                     self._set_status(value)
                 elif kind == "error":
-                    chat_id, error_text = value
+                    error_text = value[1] if isinstance(value, tuple) else value
                     self._set_status("● Требуется проверка")
                     messagebox.showerror("NEXORA AI", error_text)
                 elif kind == "done":
