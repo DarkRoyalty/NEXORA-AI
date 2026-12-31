@@ -1,0 +1,29 @@
+name: Local Desktop Prototype
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-local.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-local.yml"
+  workflow_dispatch:
+
+jobs:
+  python-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile desktop client
+        run: python -m py_compile desktop/nexora_desktop.py
+      - name: Verify local launcher
+        run: |
+          if (!(Test-Path "desktop/run-local.ps1")) { throw "Launcher missing" }
+          if (!(Test-Path "desktop/README.md")) { throw "Desktop README missing" }
+        shell: pwsh
