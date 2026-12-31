@@ -117,6 +117,9 @@ class NexoraDesktop(tk.Tk):
         self.server: subprocess.Popen | None = None
         self.events: queue.Queue = queue.Queue()
         self.busy = False
+        self.cancel_event: threading.Event | None = None
+        self.active_response = None
+        self.response_lock = threading.Lock()
         self.current_chat = self.store.chats()[0][0] if self.store.chats() else self.store.create_chat()
         self._build_ui()
         self._refresh_chats()
@@ -346,12 +349,29 @@ class NexoraDesktop(tk.Tk):
         self._append("user", text)
         self._refresh_chats()
         self.busy = True
-        self.send_button.configure(state="disabled")
+        self.cancel_event = threading.Event()
+        self.send_button.configure(text="Остановить", command=self._stop_generation, state="normal")
         self._set_status("● Запуск локальной модели…")
         chat_id = self.current_chat
-        threading.Thread(target=self._generate, args=(chat_id,), daemon=True).start()
+        threading.Thread(target=self._generate, args=(chat_id, self.cancel_event), daemon=True).start()
 
-    def _generate(self, chat_id: int) -> None:
+    def _stop_generation(self) -> None:
+        if not self.busy:
+            return
+        if self.cancel_event:
+            self.cancel_event.set()
+        with self.response_lock:
+            response = self.active_response
+        if response is not None:
+            try:
+                response.close()
+            except OSError:
+                pass
+        self._set_status("● Останавливаем генерацию…")
+
+    def _generate(self, chat_id: int, cancel_event: threading.Event) -> None:
+        answer_parts: list[str] = []
+        stream_started = False
         try:
             if not self._start_server():
                 return
@@ -364,43 +384,105 @@ class NexoraDesktop(tk.Tk):
                 "messages": messages,
                 "temperature": float(self.settings.get("temperature", 0.7)),
                 "max_tokens": int(self.settings.get("max_tokens", 768)),
-                "stream": False,
+                "stream": True,
             }
             request = urllib.request.Request(
                 f"{API_BASE}/v1/chat/completions",
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
                 method="POST",
             )
-            with urllib.request.urlopen(request, timeout=600) as response:
-                result = json.loads(response.read().decode("utf-8"))
-            answer = result["choices"][0]["message"]["content"].strip()
-            if not answer:
-                answer = "Модель вернула пустой ответ."
-            self.store.add_message(chat_id, "assistant", answer)
-            self.events.put(("answer", answer))
+            response = urllib.request.urlopen(request, timeout=600)
+            with self.response_lock:
+                self.active_response = response
+            try:
+                self.events.put(("stream_start", chat_id))
+                stream_started = True
+                for raw_line in response:
+                    if cancel_event.is_set():
+                        break
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line or line.startswith(":") or not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    piece = delta.get("content")
+                    if isinstance(piece, str) and piece:
+                        answer_parts.append(piece)
+                        self.events.put(("delta", (chat_id, piece)))
+            finally:
+                with self.response_lock:
+                    self.active_response = None
+                response.close()
+
+            answer = "".join(answer_parts).strip()
+            if answer:
+                self.store.add_message(chat_id, "assistant", answer)
+            self.events.put(("stream_end", (chat_id, cancel_event.is_set(), bool(answer))))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:1200]
-            self.events.put(("error", f"Ошибка локального AI API ({exc.code}): {detail}"))
+            self.events.put(("error", (chat_id, f"Ошибка локального AI API ({exc.code}): {detail}")))
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
-            self.events.put(("error", f"Ошибка генерации: {exc}"))
+            if cancel_event.is_set():
+                answer = "".join(answer_parts).strip()
+                if answer:
+                    self.store.add_message(chat_id, "assistant", answer)
+                if stream_started:
+                    self.events.put(("stream_end", (chat_id, True, bool(answer))))
+            else:
+                self.events.put(("error", (chat_id, f"Ошибка генерации: {exc}")))
         finally:
+            with self.response_lock:
+                self.active_response = None
             self.events.put(("done", None))
 
     def _poll_events(self) -> None:
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind == "answer":
-                    self._append("assistant", value)
+                if kind == "stream_start":
+                    if value == self.current_chat:
+                        self.transcript.configure(state="normal")
+                        self.transcript.insert("end", "NEXORA\\n", "assistant")
+                        self.transcript.see("end")
+                        self.transcript.configure(state="disabled")
+                elif kind == "delta":
+                    chat_id, piece = value
+                    if chat_id == self.current_chat:
+                        self.transcript.configure(state="normal")
+                        self.transcript.insert("end", piece, "assistant")
+                        self.transcript.see("end")
+                        self.transcript.configure(state="disabled")
+                elif kind == "stream_end":
+                    chat_id, cancelled, has_answer = value
+                    if chat_id == self.current_chat:
+                        self.transcript.configure(state="normal")
+                        if cancelled:
+                            self.transcript.insert("end", "\\n[Генерация остановлена]", "system")
+                        if not has_answer:
+                            self.transcript.insert("end", "Модель не вернула текст.", "system")
+                        self.transcript.insert("end", "\\n\\n")
+                        self.transcript.see("end")
+                        self.transcript.configure(state="disabled")
                 elif kind == "status":
                     self._set_status(value)
                 elif kind == "error":
+                    chat_id, error_text = value
                     self._set_status("● Требуется проверка")
-                    messagebox.showerror("NEXORA AI", value)
+                    messagebox.showerror("NEXORA AI", error_text)
                 elif kind == "done":
                     self.busy = False
-                    self.send_button.configure(state="normal")
+                    self.cancel_event = None
+                    self.send_button.configure(text="Отправить", command=self._send, state="normal")
                     if self.server and self.server.poll() is None:
                         self._set_status("● Локальная модель работает")
         except queue.Empty:
