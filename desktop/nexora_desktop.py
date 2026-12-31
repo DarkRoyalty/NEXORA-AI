@@ -1,0 +1,422 @@
+from __future__ import annotations
+
+import json
+import os
+import queue
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NexoraAI"
+SETTINGS_FILE = APP_DIR / "settings.json"
+DB_FILE = APP_DIR / "nexora.sqlite3"
+HOST = "127.0.0.1"
+PORT = 8081
+API_BASE = f"http://{HOST}:{PORT}"
+
+
+def load_settings() -> dict:
+    defaults = {
+        "server_path": "",
+        "model_path": "",
+        "context": 4096,
+        "gpu_layers": 0,
+        "max_tokens": 768,
+        "temperature": 0.7,
+    }
+    try:
+        stored = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        if isinstance(stored, dict):
+            defaults.update(stored)
+    except (OSError, json.JSONDecodeError):
+        pass
+    return defaults
+
+
+def save_settings(settings: dict) -> None:
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+
+class LocalStore:
+    def __init__(self) -> None:
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(DB_FILE, check_same_thread=False)
+        self.lock = threading.Lock()
+        with self.db:
+            self.db.execute("""CREATE TABLE IF NOT EXISTS chats (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
+        self.db.execute("PRAGMA foreign_keys=ON")
+
+    def create_chat(self, title: str = "Новый диалог") -> int:
+        with self.lock, self.db:
+            cur = self.db.execute("INSERT INTO chats(title) VALUES(?)", (title,))
+            return int(cur.lastrowid)
+
+    def chats(self) -> list[tuple[int, str]]:
+        with self.lock:
+            return self.db.execute(
+                "SELECT id, title FROM chats ORDER BY id DESC"
+            ).fetchall()
+
+    def add_message(self, chat_id: int, role: str, content: str) -> None:
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO messages(chat_id, role, content) VALUES(?,?,?)",
+                (chat_id, role, content),
+            )
+            if role == "user":
+                row = self.db.execute(
+                    "SELECT title FROM chats WHERE id=?", (chat_id,)
+                ).fetchone()
+                if row and row[0] == "Новый диалог":
+                    title = content.strip().replace("\n", " ")[:48] or "Новый диалог"
+                    self.db.execute("UPDATE chats SET title=? WHERE id=?", (title, chat_id))
+
+    def history(self, chat_id: int, limit: int = 20) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute(
+                """SELECT role, content FROM (
+                    SELECT id, role, content FROM messages
+                    WHERE chat_id=? ORDER BY id DESC LIMIT ?
+                ) ORDER BY id ASC""",
+                (chat_id, limit),
+            ).fetchall()
+        return [{"role": role, "content": content} for role, content in rows]
+
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()
+
+
+class NexoraDesktop(tk.Tk):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title("NEXORA AI — Local")
+        self.geometry("1080x720")
+        self.minsize(820, 560)
+        self.configure(bg="#111018")
+        self.settings = load_settings()
+        self.store = LocalStore()
+        self.server: subprocess.Popen | None = None
+        self.events: queue.Queue = queue.Queue()
+        self.busy = False
+        self.current_chat = self.store.chats()[0][0] if self.store.chats() else self.store.create_chat()
+        self._build_ui()
+        self._refresh_chats()
+        self._load_current_chat()
+        self.after(150, self._poll_events)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _build_ui(self) -> None:
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("TButton", padding=8)
+        style.configure("TLabel", background="#111018", foreground="#eeeaf5")
+        style.configure("TEntry", fieldbackground="#211d2b", foreground="#eeeaf5")
+        style.configure("TSpinbox", fieldbackground="#211d2b", foreground="#eeeaf5")
+
+        header = tk.Frame(self, bg="#191522", height=58)
+        header.pack(fill="x")
+        tk.Label(header, text="NEXORA AI", bg="#191522", fg="#f18bd2",
+                 font=("Segoe UI", 17, "bold")).pack(side="left", padx=18, pady=12)
+        self.status = tk.Label(header, text="● Локальная модель не запущена",
+                               bg="#191522", fg="#c5b8d4", font=("Segoe UI", 9))
+        self.status.pack(side="left", padx=10)
+        ttk.Button(header, text="Настройки", command=self._open_settings).pack(side="right", padx=14, pady=10)
+
+        body = tk.Frame(self, bg="#111018")
+        body.pack(fill="both", expand=True, padx=12, pady=12)
+
+        sidebar = tk.Frame(body, bg="#191522", width=220)
+        sidebar.pack(side="left", fill="y", padx=(0, 10))
+        sidebar.pack_propagate(False)
+        ttk.Button(sidebar, text="+ Новый диалог", command=self._new_chat).pack(fill="x", padx=10, pady=10)
+        self.chat_list = tk.Listbox(sidebar, bg="#191522", fg="#eeeaf5",
+                                    selectbackground="#713d79", borderwidth=0,
+                                    highlightthickness=0, activestyle="none",
+                                    font=("Segoe UI", 10))
+        self.chat_list.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.chat_list.bind("<<ListboxSelect>>", self._select_chat)
+
+        main = tk.Frame(body, bg="#111018")
+        main.pack(side="left", fill="both", expand=True)
+        self.transcript = tk.Text(main, wrap="word", bg="#17131f", fg="#eeeaf5",
+                                  insertbackground="#ffffff", relief="flat",
+                                  padx=18, pady=16, font=("Segoe UI", 11),
+                                  state="disabled")
+        self.transcript.pack(fill="both", expand=True)
+        self.transcript.tag_configure("user", foreground="#f2a4d8", spacing1=12, spacing3=8)
+        self.transcript.tag_configure("assistant", foreground="#eeeaf5", spacing1=12, spacing3=8)
+        self.transcript.tag_configure("system", foreground="#b6a8c8")
+
+        composer = tk.Frame(main, bg="#111018")
+        composer.pack(fill="x", pady=(10, 0))
+        self.prompt = tk.Text(composer, height=3, wrap="word", bg="#211d2b",
+                              fg="#eeeaf5", insertbackground="#ffffff",
+                              relief="flat", padx=12, pady=10, font=("Segoe UI", 11))
+        self.prompt.pack(side="left", fill="both", expand=True)
+        self.prompt.bind("<Control-Return>", lambda _e: self._send())
+        self.send_button = ttk.Button(composer, text="Отправить", command=self._send)
+        self.send_button.pack(side="left", padx=(10, 0), fill="y")
+
+        footer = tk.Label(self, text="Все данные и запросы остаются на этом компьютере • 127.0.0.1",
+                          bg="#111018", fg="#8f849d", font=("Segoe UI", 8))
+        footer.pack(anchor="w", padx=18, pady=(0, 8))
+
+    def _append(self, role: str, text: str) -> None:
+        self.transcript.configure(state="normal")
+        label = "Вы" if role == "user" else ("NEXORA" if role == "assistant" else "Система")
+        self.transcript.insert("end", f"{label}\n{text}\n\n", role)
+        self.transcript.see("end")
+        self.transcript.configure(state="disabled")
+
+    def _refresh_chats(self) -> None:
+        self.chat_list.delete(0, "end")
+        self.chat_ids = []
+        for chat_id, title in self.store.chats():
+            self.chat_ids.append(chat_id)
+            self.chat_list.insert("end", title)
+        if self.current_chat in self.chat_ids:
+            idx = self.chat_ids.index(self.current_chat)
+            self.chat_list.selection_set(idx)
+
+    def _load_current_chat(self) -> None:
+        self.transcript.configure(state="normal")
+        self.transcript.delete("1.0", "end")
+        for item in self.store.history(self.current_chat, limit=200):
+            self._append(item["role"], item["content"])
+        self.transcript.configure(state="disabled")
+
+    def _new_chat(self) -> None:
+        self.current_chat = self.store.create_chat()
+        self._refresh_chats()
+        self._load_current_chat()
+
+    def _select_chat(self, _event=None) -> None:
+        selection = self.chat_list.curselection()
+        if selection and selection[0] < len(self.chat_ids):
+            self.current_chat = self.chat_ids[selection[0]]
+            self._load_current_chat()
+
+    def _open_settings(self) -> None:
+        win = tk.Toplevel(self)
+        win.title("Настройки NEXORA AI")
+        win.configure(bg="#191522")
+        win.resizable(False, False)
+        win.transient(self)
+        values = {
+            "server_path": tk.StringVar(value=self.settings.get("server_path", "")),
+            "model_path": tk.StringVar(value=self.settings.get("model_path", "")),
+            "context": tk.StringVar(value=str(self.settings.get("context", 4096))),
+            "gpu_layers": tk.StringVar(value=str(self.settings.get("gpu_layers", 0))),
+            "max_tokens": tk.StringVar(value=str(self.settings.get("max_tokens", 768))),
+        }
+
+        def path_row(row: int, title: str, key: str, filetypes):
+            tk.Label(win, text=title, bg="#191522", fg="#eeeaf5").grid(
+                row=row, column=0, sticky="w", padx=12, pady=8)
+            ttk.Entry(win, textvariable=values[key], width=52).grid(
+                row=row, column=1, padx=6, pady=8)
+            def browse():
+                chosen = filedialog.askopenfilename(filetypes=filetypes)
+                if chosen:
+                    values[key].set(chosen)
+            ttk.Button(win, text="Обзор", command=browse).grid(
+                row=row, column=2, padx=8, pady=8)
+
+        path_row(0, "llama-server.exe", "server_path",
+                 [("llama-server.exe", "llama-server.exe"), ("Все файлы", "*.*")])
+        path_row(1, "Файл модели GGUF", "model_path",
+                 [("Модели GGUF", "*.gguf"), ("Все файлы", "*.*")])
+
+        for row, (key, title) in enumerate([
+            ("context", "Контекст (токены)"),
+            ("gpu_layers", "GPU layers (0 = CPU)"),
+            ("max_tokens", "Максимум новых токенов"),
+        ], start=2):
+            tk.Label(win, text=title, bg="#191522", fg="#eeeaf5").grid(
+                row=row, column=0, sticky="w", padx=12, pady=8)
+            ttk.Entry(win, textvariable=values[key], width=12).grid(
+                row=row, column=1, sticky="w", padx=6, pady=8)
+
+        note = ("RX 580: начни с 0 GPU layers. После проверки Vulkan повышай постепенно.\n"
+                "Сервер будет доступен только на 127.0.0.1.")
+        tk.Label(win, text=note, bg="#191522", fg="#b6a8c8",
+                 justify="left").grid(row=5, column=0, columnspan=3, padx=12, pady=8)
+
+        def save():
+            try:
+                context = int(values["context"].get())
+                layers = int(values["gpu_layers"].get())
+                max_tokens = int(values["max_tokens"].get())
+                if not 1024 <= context <= 32768:
+                    raise ValueError("Контекст должен быть от 1024 до 32768.")
+                if not 0 <= layers <= 99:
+                    raise ValueError("GPU layers должны быть от 0 до 99.")
+                if not 64 <= max_tokens <= 8192:
+                    raise ValueError("Максимум токенов должен быть от 64 до 8192.")
+                self.settings.update({
+                    "server_path": values["server_path"].get().strip(),
+                    "model_path": values["model_path"].get().strip(),
+                    "context": context,
+                    "gpu_layers": layers,
+                    "max_tokens": max_tokens,
+                })
+                save_settings(self.settings)
+                win.destroy()
+                self._set_status("Настройки сохранены. Перезапусти локальную модель.")
+            except ValueError as exc:
+                messagebox.showerror("Проверь настройки", str(exc), parent=win)
+
+        ttk.Button(win, text="Сохранить", command=save).grid(
+            row=6, column=1, sticky="e", padx=8, pady=12)
+        win.grab_set()
+
+    def _set_status(self, value: str) -> None:
+        self.status.configure(text=value)
+
+    def _start_server(self) -> bool:
+        if self.server and self.server.poll() is None:
+            return True
+        server_path = Path(self.settings.get("server_path", ""))
+        model_path = Path(self.settings.get("model_path", ""))
+        if not server_path.is_file():
+            self.events.put(("error", "Укажи путь к llama-server.exe в настройках."))
+            return False
+        if not model_path.is_file() or model_path.suffix.lower() != ".gguf":
+            self.events.put(("error", "Укажи существующий файл модели с расширением .gguf."))
+            return False
+
+        args = [
+            str(server_path), "-m", str(model_path),
+            "--host", HOST, "--port", str(PORT),
+            "-c", str(int(self.settings.get("context", 4096))),
+            "-ngl", str(int(self.settings.get("gpu_layers", 0))),
+        ]
+        try:
+            self.server = subprocess.Popen(
+                args, cwd=str(server_path.parent),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except OSError as exc:
+            self.events.put(("error", f"Не удалось запустить llama-server: {exc}"))
+            return False
+
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            if self.server.poll() is not None:
+                self.events.put(("error", "llama-server завершился при загрузке модели. Проверь Vulkan, память и файл модели."))
+                return False
+            try:
+                req = urllib.request.Request(f"{API_BASE}/health", method="GET")
+                with urllib.request.urlopen(req, timeout=2):
+                    self.events.put(("status", "● Локальная модель готова"))
+                    return True
+            except (urllib.error.URLError, TimeoutError, OSError):
+                time.sleep(1)
+        self.events.put(("error", "Истекло время ожидания запуска модели (180 секунд)."))
+        return False
+
+    def _send(self) -> None:
+        if self.busy:
+            return
+        text = self.prompt.get("1.0", "end").strip()
+        if not text:
+            return
+        self.prompt.delete("1.0", "end")
+        self.store.add_message(self.current_chat, "user", text)
+        self._append("user", text)
+        self._refresh_chats()
+        self.busy = True
+        self.send_button.configure(state="disabled")
+        self._set_status("● Запуск локальной модели…")
+        chat_id = self.current_chat
+        threading.Thread(target=self._generate, args=(chat_id,), daemon=True).start()
+
+    def _generate(self, chat_id: int) -> None:
+        try:
+            if not self._start_server():
+                return
+            messages = [{"role": "system", "content":
+                         "Ты NEXORA AI — полезный, точный и доброжелательный ИИ-ассистент. "
+                         "Отвечай на языке пользователя. Если не уверен, прямо говори об этом."}]
+            messages.extend(self.store.history(chat_id, limit=20))
+            payload = {
+                "model": "local-model",
+                "messages": messages,
+                "temperature": float(self.settings.get("temperature", 0.7)),
+                "max_tokens": int(self.settings.get("max_tokens", 768)),
+                "stream": False,
+            }
+            request = urllib.request.Request(
+                f"{API_BASE}/v1/chat/completions",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=600) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            answer = result["choices"][0]["message"]["content"].strip()
+            if not answer:
+                answer = "Модель вернула пустой ответ."
+            self.store.add_message(chat_id, "assistant", answer)
+            self.events.put(("answer", answer))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:1200]
+            self.events.put(("error", f"Ошибка локального AI API ({exc.code}): {detail}"))
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
+            self.events.put(("error", f"Ошибка генерации: {exc}"))
+        finally:
+            self.events.put(("done", None))
+
+    def _poll_events(self) -> None:
+        try:
+            while True:
+                kind, value = self.events.get_nowait()
+                if kind == "answer":
+                    self._append("assistant", value)
+                elif kind == "status":
+                    self._set_status(value)
+                elif kind == "error":
+                    self._set_status("● Требуется проверка")
+                    messagebox.showerror("NEXORA AI", value)
+                elif kind == "done":
+                    self.busy = False
+                    self.send_button.configure(state="normal")
+                    if self.server and self.server.poll() is None:
+                        self._set_status("● Локальная модель работает")
+        except queue.Empty:
+            pass
+        self.after(150, self._poll_events)
+
+    def _on_close(self) -> None:
+        if self.server and self.server.poll() is None:
+            self.server.terminate()
+            try:
+                self.server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.server.kill()
+        self.store.close()
+        self.destroy()
+
+
+if __name__ == "__main__":
+    NexoraDesktop().mainloop()
